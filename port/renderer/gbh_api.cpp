@@ -39,9 +39,11 @@ enum
 struct PalEntry
 {
     u16 m565[512];
-    u32 mRaw[256]; // game palette colours, 0x00RRGGBB
-    // The texels of the two variants are worked out from mRaw at each conversion (PaletteRgba): kept here they
-    // took 2.5 KB a palette, a megabyte for a city's 400.
+    // The style's palette, its entries 64 dwords apart (0x00RRGGBB): the style keeps it loaded while the palette is
+    // registered, and nothing rewrites it once gbh_RegisterPalette has. The texels of the two variants are worked
+    // out from it at each conversion (PaletteRgba): kept here, with a copy of the colours, they took 3.5 KB a
+    // palette, well over a megabyte for a city's 400.
+    const u32* mGame;
 };
 
 // field_1C_ptr of a texture.
@@ -347,7 +349,7 @@ void PaletteRgba(const PalEntry* pPal, int variant, u32* pRgba, u8* pBits)
 {
     for (s32 i = 0; i < 256; i++)
     {
-        const u32 c = pPal->mRaw[i];
+        const u32 c = pPal->mGame[i * 64] & 0xFFFFFF;
         const u32 r = (c >> 16) & 0xFF, g = (c >> 8) & 0xFF, b = c & 0xFF;
         const u32 a = i == 0 ? 0 : 0xFF000000u;
         if (gTrueColour)
@@ -1290,10 +1292,10 @@ GBH_EXPORT u32 GTA2_CC gbh_RegisterPalette(s32 palId, u32* pData)
         pPal = new PalEntry();
         gPals[palId] = pPal;
     }
+    pPal->mGame = pData;
     p = pData;
     for (s32 i = 0; i < 256; i++, p += 64)
     {
-        pPal->mRaw[i] = *p & 0xFFFFFF;
         pPal->m565[i] = To565(*p);
         pPal->m565[i + 256] = pPal->m565[i];
     }

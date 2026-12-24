@@ -139,6 +139,86 @@ struct RTexture
     RTexture* mNext;
 };
 
+// The 32 MB memory mode's textures, in one block taken at start-up: allocated and freed in it (first fit, freed
+// spans merged), so their coming and going does not cut the heap into pieces too small for the game's next
+// large allocation, as it did after a few minutes in a city.
+class TexArena
+{
+  public:
+    bool Init(size_t bytes)
+    {
+        mBase = (u8*)memalign(64, bytes);
+        if (!mBase)
+        {
+            return false;
+        }
+        mSize = bytes;
+        mFree.clear();
+        mFree.push_back({0, (u32)bytes});
+        return true;
+    }
+
+    bool Owns(const void* p) const
+    {
+        return mBase && (const u8*)p >= mBase && (const u8*)p < mBase + mSize;
+    }
+
+    void* Alloc(size_t bytes)
+    {
+        // 64 bytes ahead of each block hold its size; blocks stay 64-byte aligned, as the GE wants.
+        const u32 need = (u32)((bytes + 63) & ~(size_t)63) + 64;
+        for (size_t i = 0; i < mFree.size(); i++)
+        {
+            if (mFree[i].mLen >= need)
+            {
+                const u32 off = mFree[i].mOff;
+                mFree[i].mOff += need;
+                mFree[i].mLen -= need;
+                if (!mFree[i].mLen)
+                {
+                    mFree.erase(mFree.begin() + i);
+                }
+                memcpy(mBase + off, &need, 4);
+                return mBase + off + 64;
+            }
+        }
+        return 0;
+    }
+
+    void Free(void* p)
+    {
+        const u32 off = (u32)((u8*)p - mBase) - 64;
+        u32 len;
+        memcpy(&len, mBase + off, 4);
+        size_t i = 0;
+        while (i < mFree.size() && mFree[i].mOff < off)
+        {
+            i++;
+        }
+        mFree.insert(mFree.begin() + i, Span{off, len});
+        if (i + 1 < mFree.size() && mFree[i].mOff + mFree[i].mLen == mFree[i + 1].mOff)
+        {
+            mFree[i].mLen += mFree[i + 1].mLen;
+            mFree.erase(mFree.begin() + i + 1);
+        }
+        if (i > 0 && mFree[i - 1].mOff + mFree[i - 1].mLen == mFree[i].mOff)
+        {
+            mFree[i - 1].mLen += mFree[i].mLen;
+            mFree.erase(mFree.begin() + i);
+        }
+    }
+
+  private:
+    struct Span
+    {
+        u32 mOff;
+        u32 mLen;
+    };
+    u8* mBase = 0;
+    size_t mSize = 0;
+    std::vector<Span> mFree;
+};
+
 struct GuRenderer::Impl
 {
     bool mInFrame = false;
@@ -166,6 +246,24 @@ struct GuRenderer::Impl
 
     // Freed after the GE is done with the frame.
     std::vector<void*> mPendingFree;
+    TexArena mArena; // the 32 MB memory mode's (otherwise memalign and free)
+
+    void* TexAlloc(size_t bytes)
+    {
+        return port_LowMemory() ? mArena.Alloc(bytes) : memalign(64, bytes);
+    }
+
+    void TexFree(void* p)
+    {
+        if (mArena.Owns(p))
+        {
+            mArena.Free(p);
+        }
+        else
+        {
+            free(p);
+        }
+    }
 
     RTexture* mLruHead = 0; // least recently drawn first
     RTexture* mLruTail = 0;
@@ -229,7 +327,7 @@ void GuRenderer::Impl::FreeLater(void* p)
     }
     else
     {
-        free(p);
+        TexFree(p);
     }
 }
 
@@ -547,8 +645,23 @@ bool GuRenderer::Init(Loader, const char** ppError)
         return false;
     }
     Impl* p = new Impl;
-    // The 32 MB memory mode's textures are a third the size (half-size tiles), and the heap is small.
-    p->mBudget = port_LowMemory() ? (size_t)3 << 19 : p->mBudget;
+    // The 32 MB memory mode's textures are a third the size (half-size tiles), and the heap is small: 1.4 MB of
+    // them, in a block of their own with room for the ones never evicted (the minimap's). Its conversion scratch
+    // is kept from the start too, at the largest size uploaded (a frontend picture, 512x256).
+    if (port_LowMemory())
+    {
+        p->mBudget = (size_t)1400 * 1024;
+        if (!p->mArena.Init((size_t)1664 * 1024))
+        {
+            delete p;
+            if (ppError)
+            {
+                *ppError = "no memory for the textures";
+            }
+            return false;
+        }
+        p->mConvert.reserve(512 * 256 / 2);
+    }
     if (const char* mb = getenv("GTA2_PSP_TEXMB"))
     {
         const int v = atoi(mb);
@@ -587,7 +700,7 @@ void GuRenderer::Shutdown()
     }
     for (size_t i = 0; i < p->mPendingFree.size(); i++)
     {
-        free(p->mPendingFree[i]);
+        p->TexFree(p->mPendingFree[i]);
     }
     free(p->mSurface);
     delete p;
@@ -824,7 +937,7 @@ void GuRenderer::Present(s32, s32)
     p->mInFrame = false;
     for (size_t i = 0; i < p->mPendingFree.size(); i++)
     {
-        free(p->mPendingFree[i]);
+        p->TexFree(p->mPendingFree[i]);
     }
     p->mPendingFree.clear();
     if (p->mSurface && port_LowMemory() && p->mFrame - p->mSurfaceUsed > 180)
@@ -851,6 +964,16 @@ void GuRenderer::Present(s32, s32)
         port_AllocDump();
     }
     p->mFrame++;
+}
+
+u32* GuRenderer::Scratch(size_t count)
+{
+    if (!mImpl)
+    {
+        return 0;
+    }
+    mImpl->mConvert.resize(count);
+    return mImpl->mConvert.data();
 }
 
 RTexture* GuRenderer::CreateTexture()
@@ -910,9 +1033,15 @@ void GuRenderer::UploadTexture(RTexture* pTex, s32 width, s32 height, const u32*
         {
         }
     }
-    u16* pData = (p->mTexBytes + bytes <= p->mBudget || !pTex->mEvictable) ? (u16*)memalign(64, bytes) : 0;
+    u16* pData = (p->mTexBytes + bytes <= p->mBudget || !pTex->mEvictable) ? (u16*)p->TexAlloc(bytes) : 0;
     while (!pData && p->EvictOne())
     {
+        pData = (u16*)p->TexAlloc(bytes);
+    }
+    if (!pData && port_LowMemory() && !pTex->mEvictable)
+    {
+        // The block full (the evicted storage comes back at the frame's end): a texture loaded once and never
+        // again, as the minimap's, goes to the heap rather than staying blank.
         pData = (u16*)memalign(64, bytes);
     }
     if (pTex->mEvictable)
@@ -928,7 +1057,18 @@ void GuRenderer::UploadTexture(RTexture* pTex, s32 width, s32 height, const u32*
     }
 
     // To 16 bits in rows of the padded width (the padding repeats the edge texels, for filtering), then swizzled.
-    p->mConvert.resize(bytes / 4);
+    // From the buffer itself (Scratch) only at the padded size: each 16-bit texel lands before the RGBA one it is
+    // made from is read past.
+    std::vector<u32> copy;
+    if (pRgba == p->mConvert.data() && (tw != width || th != height))
+    {
+        copy.assign(pRgba, pRgba + (size_t)width * height);
+        pRgba = copy.data();
+    }
+    if (pRgba != p->mConvert.data())
+    {
+        p->mConvert.resize(bytes / 4);
+    }
     u16* pLinear = (u16*)p->mConvert.data();
     for (s32 y = 0; y < th; y++)
     {
@@ -942,12 +1082,6 @@ void GuRenderer::UploadTexture(RTexture* pTex, s32 width, s32 height, const u32*
     }
     Swizzle((u8*)pData, (const u8*)pLinear, (u32)tw * 2, (u32)th);
     sceKernelDcacheWritebackRange(pData, bytes);
-    if (port_LowMemory() && p->mConvert.size() > 16384)
-    {
-        // The 32 MB memory mode keeps no scratch of a frontend picture's size around.
-        std::vector<u32>().swap(p->mConvert);
-        std::vector<u32>().swap(p->mHalf);
-    }
 
     pTex->mData = pData;
     pTex->mTw = tw;

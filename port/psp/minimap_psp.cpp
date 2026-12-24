@@ -130,7 +130,13 @@ bool BuildMap(GuRenderer& r)
     MinimapGame::ReadOwners(sView.arrows, sOwners.data());
     memcpy(sMapArrows, sView.arrows, sizeof(sMapArrows));
     sMapGang = sView.gang;
-    std::vector<u32> texels(kMapSize * kMapSize);
+    // In the renderer's conversion buffer: the map is built again as territories change, and a fresh 256 KB each
+    // time cut the PSP-1000's small heap up until one did not fit.
+    u32* texels = r.Scratch(kMapSize * kMapSize);
+    if (!texels)
+    {
+        return false;
+    }
     const u32 fill = sView.gang ? MinimapGame::ArrowColour(sView.arrows[sView.gang - 1]) : 0;
     for (s32 y = 0; y < kMapSize; y++)
     {
@@ -161,7 +167,7 @@ bool BuildMap(GuRenderer& r)
     {
         spMap = r.CreateTexture();
     }
-    r.UploadTexture(spMap, kMapSize, kMapSize, texels.data(), RMIP_OPAQUE);
+    r.UploadTexture(spMap, kMapSize, kMapSize, texels, RMIP_OPAQUE);
     return true;
 }
 

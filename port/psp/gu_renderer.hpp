@@ -43,6 +43,9 @@ class GuRenderer : public IRenderer
     s32 MaxSamples() const { return 0; }
 
     RTexture* CreateTexture() override;
+    // The renderer's conversion buffer, as count RGBA texels: an image built there and uploaded square at a power of
+    // two converts in place, no buffer of its own (the minimap's, on the PSP-1000's small heap).
+    u32* Scratch(size_t count);
     void UploadTexture(RTexture* pTex, s32 width, s32 height, const u32* pRgba, RMipmaps mipmaps, u32 texels = 0) override;
     void FreeTexture(RTexture* pTex) override;
     void SetEvictable(RTexture* pTex) override;

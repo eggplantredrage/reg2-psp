@@ -350,9 +350,10 @@ bool ReadView(View* pView)
 u16 ReadGround(u16* pColours, u8* pHeights)
 {
     gmp_compressed_map_32* pDmap = gMap_0x370->mpDmap;
-    std::vector<TileInfo> tiles(1024);
+    // Kept between builds (the map is built again as territories change): no large allocation each time.
+    static std::vector<TileInfo> tiles(1024);
     memset(&tiles[0], 0, tiles.size() * sizeof(TileInfo));
-    std::vector<u16> lids(kMapSize * kMapSize);
+    static std::vector<u16> lids(kMapSize * kMapSize);
     u32 wr = 0, wg = 0, wb = 0, wn = 0;
     for (s32 y = 0; y < kMapSize; y++)
     {
