@@ -45,6 +45,9 @@ struct Brain
     bool mJumpNow = false;
     float mBestDist = 1e9f; // the nearest it got to the target lately
     int mNoProgress = 0;
+    int mLastTargetHealth = -1; // fists: whether they are landing
+    int mNoHitTicks = 0;
+    int mBackOff = 0;
     int mLastMoved = 0;
 };
 Brain sBrains[MAX_PLAYERS];
@@ -269,7 +272,9 @@ u32 Think(int slot)
     int d = Diff(want, rot);
     // Easy bots aim worse.
     const int slack = sSkill == 0 ? 110 : sSkill == 1 ? 80 : 60;
-    const int deadZone = inCar ? 40 : 30; // a tick turns up to 48: inside this it would swing past and back
+    // A tick turns up to 48 once turning has built up: inside this it would swing past and back. Close in, the turn is
+    // started from still, which is slow at first, so the aim can be finer (a punch lands only straight ahead).
+    const int deadZone = inCar ? 40 : (target && dist < 2.5f && b.mDetourTicks == 0) ? 8 : 30;
     if (d > deadZone)
     {
         in |= b.mLeftSign > 0 ? input_bit::Left : input_bit::Right;
@@ -309,7 +314,7 @@ u32 Think(int slot)
             b.mEnterCooldown = 90;
             in |= input_bit::EnterExit;
         }
-        if (target && facing && dist < 10.0f)
+        if (target && facing && dist < 10.0f && (b.mTick & 3) < 2)
         {
             in |= input_bit::Attack; // the car's gun, if it has one
         }
@@ -318,7 +323,41 @@ u32 Think(int slot)
     {
         // Fists need to be up close; a gun can stand off.
         const bool armed = me->mSelectedWeapon != NULL;
-        if (!target || dist > (armed ? 2.5f : 0.6f) || !facing)
+        // Fists stop hurting at 30 health (GTA2's rule, Ped::HandleClosePedInteraction): then a car, to run them down.
+        if (!armed && target && target->get_health() <= 30 && b.mEnterCooldown == 0)
+        {
+            b.mEnterCooldown = 120;
+            b.mCarTicks = 0;
+            if (dist < 2.0f)
+            {
+                b.mDetourAngle = (AngleTo(dx, dy) + 720) % 1440; // away from them, to find one
+                b.mDetourTicks = 60;
+            }
+            return in | input_bit::EnterExit;
+        }
+        // Punching and nothing landing (too close, or the wrong side): a step back and in again.
+        if (b.mBackOff > 0)
+        {
+            b.mBackOff--;
+            return in | input_bit::Backward;
+        }
+        if (target && !armed && dist < 1.0f)
+        {
+            const int th = target->get_health();
+            b.mNoHitTicks = th < b.mLastTargetHealth ? 0 : b.mNoHitTicks + 1;
+            b.mLastTargetHealth = th;
+            if (b.mNoHitTicks > 45)
+            {
+                b.mNoHitTicks = 0;
+                b.mBackOff = 8 + (int)(Rand(b) % 8);
+            }
+        }
+        else
+        {
+            b.mNoHitTicks = 0;
+            b.mLastTargetHealth = target ? target->get_health() : -1;
+        }
+        if (!target || dist > (armed ? 2.5f : 0.3f) || !facing)
         {
             if (abs(d) < 360)
             {
@@ -329,7 +368,10 @@ u32 Think(int slot)
         const float range = !armed ? 1.2f : sSkill == 2 ? 9.0f : sSkill == 1 ? 7.0f : 5.0f;
         if (target && facing && dist < range)
         {
-            if (++b.mAimTicks > (sSkill == 0 ? 12 : sSkill == 1 ? 6 : 2))
+            // Pressed again and again: a punch, and a pistol shot, come with each press.
+            // Fists are held (the punch lands partway through its animation); a gun is pressed again and again, as a
+            // pistol fires once a press.
+            if (++b.mAimTicks > (sSkill == 0 ? 12 : sSkill == 1 ? 6 : 2) && (!armed || (b.mTick & 3) < 2))
             {
                 in |= input_bit::Attack;
             }
