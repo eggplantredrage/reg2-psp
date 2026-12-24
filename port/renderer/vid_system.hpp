@@ -6,6 +6,9 @@
 #if defined(__3DS__)
 #include "../3ds/c3d_renderer.hpp"
 typedef C3DRenderer BackendRenderer;
+#elif defined(__PSP__)
+#include "../psp/gu_renderer.hpp"
+typedef GuRenderer BackendRenderer;
 #else
 #include "gl_renderer.hpp"
 typedef GLRenderer BackendRenderer;

@@ -429,6 +429,86 @@ u32 SampleFrames(const Sample* s)
 
 // The mixing loop for one data format, on local copies of the sample's state. kSteady: neither fading out
 // nor ramping, the gains already at their targets.
+#if defined(__PSP__)
+// The PSP's FPU has no double precision: each double operation is a libgcc call, five per frame and voice in the
+// loops below, enough to stop the game while cars burn. There the position goes in 32.32 fixed point, which is as
+// fine as the double, and the double fields are converted once per call.
+typedef unsigned long long FixedPos;
+const double kFixedOne = 4294967296.0;
+
+// The fraction's top 24 bits as a float in 0..1 (a signed int conversion: one FPU instruction).
+inline float FixedFrac(FixedPos pos)
+{
+    return (float)(s32)((u32)pos >> 8) * (1.0f / 16777216.0f);
+}
+
+template <bool kStereo, bool k16, bool kSteady>
+void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, float left, float right)
+{
+    const FixedPos step = (FixedPos)((double)s->mRate / kOutRate * kFixedOne);
+    const FixedPos fixedStart = (FixedPos)loopStart << 32;
+    const FixedPos fixedEnd = (FixedPos)loopEnd << 32;
+    const u8* pData = s->mData;
+    const u8 flip8 = s->mSigned8 ? 0 : 0x80;
+    FixedPos pos = (FixedPos)(s->mPos * kFixedOne);
+    float gainL = s->mGain[0];
+    float gainR = s->mGain[1];
+    int fadeLeft = s->mFade;
+    for (int i = 0; i < frames; i++)
+    {
+        float fade = 1.0f;
+        if (!kSteady)
+        {
+            if (!FadeStep(&fadeLeft, &fade))
+            {
+                s->mStatus = SMP_DONE;
+                break;
+            }
+            gainL = Ramp(gainL, left);
+            gainR = Ramp(gainR, right);
+        }
+        if (pos >= fixedEnd)
+        {
+            if (s->mLoopCount == 1)
+            {
+                s->mStatus = SMP_DONE;
+                break;
+            }
+            if (s->mLoopCount > 1)
+            {
+                s->mLoopCount--;
+            }
+            pos = fixedStart + (pos - fixedEnd);
+            if (pos >= fixedEnd)
+            {
+                s->mStatus = SMP_DONE;
+                break;
+            }
+        }
+        const u32 f = (u32)(pos >> 32);
+        const float t = FixedFrac(pos);
+        const u32 f2 = f + 1 < loopEnd ? f + 1 : f;
+        float l;
+        float r;
+        if (kStereo)
+        {
+            l = SampleValue<k16>(pData, f * 2, flip8) * (1 - t) + SampleValue<k16>(pData, f2 * 2, flip8) * t;
+            r = SampleValue<k16>(pData, f * 2 + 1, flip8) * (1 - t) + SampleValue<k16>(pData, f2 * 2 + 1, flip8) * t;
+        }
+        else
+        {
+            l = r = SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
+        }
+        out[i * 2] += l * gainL * fade;
+        out[i * 2 + 1] += r * gainR * fade;
+        pos += step;
+    }
+    s->mPos = (double)pos / kFixedOne;
+    s->mGain[0] = gainL;
+    s->mGain[1] = gainR;
+    s->mFade = fadeLeft;
+}
+#else
 template <bool kStereo, bool k16, bool kSteady>
 void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, float left, float right)
 {
@@ -494,6 +574,7 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
     s->mGain[1] = gainR;
     s->mFade = fadeLeft;
 }
+#endif
 
 void MixSample(Sample* s, float* out, int frames)
 {
@@ -525,6 +606,48 @@ void MixSample(Sample* s, float* out, int frames)
     mix(s, out, frames, loopStart, loopEnd, left, right);
 }
 
+#if defined(__PSP__)
+// As MixSampleAs: the fraction between the queue's head and the next frame in 32.32 fixed point.
+void MixStream(Stream* s, float* out, int frames)
+{
+    const FixedPos step = (FixedPos)((double)(s->mPlayRate ? s->mPlayRate : s->mRate) / kOutRate * kFixedOne);
+    const FixedPos kOne = (FixedPos)1 << 32;
+    FixedPos frac = (FixedPos)(s->mFrac * kFixedOne);
+    const float vol = s->mVolume / 127.0f * sDriver->mMasterVolume / 127.0f;
+    const s16* q = s->mQueue.data();
+    for (int i = 0; i < frames; i++)
+    {
+        if (s->mQueued < 2)
+        {
+            if (s->mDecodeEnd || s->mFade >= 0)
+            {
+                s->mStatus = SMP_DONE;
+            }
+            break;
+        }
+        float fade;
+        if (!FadeStep(&s->mFade, &fade))
+        {
+            s->mStatus = SMP_DONE;
+            break;
+        }
+        s->mGain = Ramp(s->mGain, vol);
+        const u32 a = s->mQueueHead * 2;
+        const u32 b = (s->mQueueHead + 1) % kQueueFrames * 2;
+        const float t = FixedFrac(frac);
+        const float gain = s->mGain * fade / 32768.0f;
+        out[i * 2] += (q[a] * (1 - t) + q[b] * t) * gain;
+        out[i * 2 + 1] += (q[a + 1] * (1 - t) + q[b + 1] * t) * gain;
+        for (frac += step; frac >= kOne && s->mQueued; frac -= kOne)
+        {
+            s->mQueueHead = (s->mQueueHead + 1) % kQueueFrames;
+            s->mQueued--;
+            s->mPos = s->mPos + 1 < s->mTotalFrames ? s->mPos + 1 : 0;
+        }
+    }
+    s->mFrac = (double)frac / kFixedOne;
+}
+#else
 void MixStream(Stream* s, float* out, int frames)
 {
     const double step = (double)(s->mPlayRate ? s->mPlayRate : s->mRate) / kOutRate;
@@ -562,6 +685,8 @@ void MixStream(Stream* s, float* out, int frames)
         }
     }
 }
+
+#endif
 
 // Sounds at full scale (the frontend's are) sum past it when they overlap. Rather than clipping, the
 // mix is turned down for as long as needed, starting kLookahead frames ahead of the peak.
@@ -648,6 +773,14 @@ void PrefetchStreams()
 
 void SDLCALL AudioCallback(void*, SDL_AudioStream* stream, int additional, int)
 {
+#if defined(__PSP__)
+    static bool sFirst = true;
+    if (sFirst)
+    {
+        sFirst = false;
+        fprintf(stderr, "psp: audio: first callback\n");
+    }
+#endif
     const int frames = additional / (int)(2 * sizeof(float));
     if (frames <= 0)
     {
@@ -1028,6 +1161,10 @@ DXDEC S32 AILCALL AIL_waveOutOpen(HDIGDRIVER FAR* drvr, LPHWAVEOUT FAR*, S32, LP
     if (!sDsp && !sDevice)
     {
         const SDL_AudioSpec spec = {SDL_AUDIO_F32, 2, kOutRate};
+#if defined(__PSP__)
+        // The PSP's start-up trace (port/psp/gu_context.hpp): a crash here would otherwise leave no line.
+        fprintf(stderr, "psp: audio: opening SDL's device\n");
+#endif
         sDevice = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, AudioCallback, NULL);
         if (!sDevice)
         {
@@ -1039,6 +1176,9 @@ DXDEC S32 AILCALL AIL_waveOutOpen(HDIGDRIVER FAR* drvr, LPHWAVEOUT FAR*, S32, LP
     sDriver = new Driver();
     sReleased = false;
     UpdatePause();
+#if defined(__PSP__)
+    fprintf(stderr, "psp: audio: device running\n");
+#endif
     *drvr = reinterpret_cast<HDIGDRIVER>(sDriver);
     return 0;
 }

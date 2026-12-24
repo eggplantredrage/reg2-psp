@@ -183,7 +183,7 @@
             GLOBAL_MEMBER(cls, name, addr)
     #endif
 
-    #if defined(__clang__) || (_MSC_VER <= 1200)
+    #if (defined(__clang__) || defined(__GNUC__)) || (_MSC_VER <= 1200)
 void __stdcall LogFuncAddr(u32 codeAddr, s32 mode);
 
         #define GET_IP(var)   \
@@ -279,7 +279,7 @@ void __stdcall LogFuncAddr(u32 codeAddr, s32 mode);
 #define LOCAL_STATIC_ARRAY_INIT(type, name, size, addr, va_args) static type name[size] = {va_args}
 
 #if defined(_MSC_VER)
-    #if defined(__clang__) || (_MSC_VER <= 1200)
+    #if (defined(__clang__) || defined(__GNUC__)) || (_MSC_VER <= 1200)
         #define GTA2_ASSERT_SIZEOF_ALWAYS(structureName, expectedSize) \
             typedef int static_assert_##structureName[sizeof(structureName) == expectedSize ? 1 : -1];
     #else

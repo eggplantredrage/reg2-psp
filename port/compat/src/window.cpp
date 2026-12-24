@@ -134,7 +134,7 @@ void Pump()
 // port_PumpForStep runs it just before a step reads its inputs (draws and waits read none).
 void port_SkipNextPump()
 {
-#if defined(__3DS__)
+#if defined(__3DS__) || defined(__PSP__)
     sSkipPump = true;
 #endif
 }

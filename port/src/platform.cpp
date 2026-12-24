@@ -1,7 +1,7 @@
 #include "platform.hpp"
 
-// The 3DS answers in port/3ds/platform_3ds.cpp.
-#if !defined(__3DS__)
+// The 3DS answers in port/3ds/platform_3ds.cpp, the PSP in port/psp/platform_psp.cpp.
+#if !defined(__3DS__) && !defined(__PSP__)
 namespace PortPlatform
 {
 bool Has(Feature feature)

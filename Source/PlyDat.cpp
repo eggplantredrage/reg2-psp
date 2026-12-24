@@ -392,10 +392,18 @@ void PlyDat::SavePlySlotDat(s16 slotIdx)
             *pDst = mPlyrStats[static_cast<u16>(slotIdx)].mPlyrStageStats[k][j].mIsStageUnlocked;
             pDst++;
             len++;
+#if defined(_M_IX86) || defined(__i386__)
             *reinterpret_cast<u32*>(pDst) = mPlyrStats[static_cast<u16>(slotIdx)].mPlyrStageStats[k][j].mStageBestScore;
             pDst += 4;
             len += 4;
             *reinterpret_cast<s32*>(pDst) = mPlyrStats[static_cast<u16>(slotIdx)].mPlyrStageStats[k][j].mStageLatestScore;
+#else
+            // The records are 9 bytes, so every other word is unaligned: MIPS (the PSP) faults on such a store.
+            memcpy(pDst, &mPlyrStats[static_cast<u16>(slotIdx)].mPlyrStageStats[k][j].mStageBestScore, 4);
+            pDst += 4;
+            len += 4;
+            memcpy(pDst, &mPlyrStats[static_cast<u16>(slotIdx)].mPlyrStageStats[k][j].mStageLatestScore, 4);
+#endif
             pDst += 4;
             len += 4;
         }

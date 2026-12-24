@@ -9,9 +9,12 @@ typedef uint8_t u8;
 typedef int8_t s8;
 typedef uint16_t u16;
 typedef int16_t s16;
-typedef uint32_t u32;
-typedef int32_t s32;
+// As Source/types.hpp, not (u)int32_t: newlib for MIPS (the PSP) makes those long, and the port's functions
+// shared with the game (port_SetViewTurn, ...) must mangle alike on both sides.
+typedef unsigned int u32;
+typedef signed int s32;
 typedef float f32;
+static_assert(sizeof(u32) == 4 && sizeof(s32) == 4, "32-bit int");
 
 #define GTA2_STATIC_ASSERT(x) static_assert((x), #x)
 

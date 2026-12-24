@@ -42,7 +42,7 @@ void ErrorLog::Open(const char_type* path, s32 truncate_mode)
             break;
     }
 
-#if !defined(__clang__) && (_MSC_VER <= 1200)
+#if !(defined(__clang__) || defined(__GNUC__)) && (_MSC_VER <= 1200)
     static_cast<ofstream&>(mOfstr).open(path, mode, filebuf::openprot);
 #endif
 
@@ -61,7 +61,7 @@ ErrorLog::ErrorLog(const char_type* FileName, s32 truncate_mode)
 MATCH_FUNC(0x4D9690)
 EXPORT void __cdecl log_on_line_written_cb(void* pStream)
 {
-#if !defined(__clang__) && (_MSC_VER <= 1200)
+#if !(defined(__clang__) || defined(__GNUC__)) && (_MSC_VER <= 1200)
     static_cast<ostream_type*>(pStream)->flush();
 #endif
 }
@@ -69,7 +69,7 @@ EXPORT void __cdecl log_on_line_written_cb(void* pStream)
 MATCH_FUNC(0x4D9620)
 void ErrorLog::Write(const char_type* pMsg)
 {
-#if !defined(__clang__) && (_MSC_VER <= 1200)
+#if !(defined(__clang__) || defined(__GNUC__)) && (_MSC_VER <= 1200)
     static_cast<ostream_type&>(this->mOfstr) << pMsg << endl << flush;
 #endif
 }
@@ -77,7 +77,7 @@ void ErrorLog::Write(const char_type* pMsg)
 MATCH_FUNC(0x4D9650)
 void ErrorLog::Write_Log(const char_type* buffer)
 {
-#if !defined(__clang__) && (_MSC_VER <= 1200)
+#if !(defined(__clang__) || defined(__GNUC__)) && (_MSC_VER <= 1200)
     static_cast<ostream_type&>(this->mOfstr) << buffer << flush;
 #endif
 }
@@ -104,7 +104,7 @@ MATCH_FUNC(0x4A3610)
 ErrorLog::~ErrorLog()
 {
     log_intro();
-#if !defined(__clang__) && (_MSC_VER <= 1200)
+#if !(defined(__clang__) || defined(__GNUC__)) && (_MSC_VER <= 1200)
     mOfstr.close();
 #endif
     delete mpLen;

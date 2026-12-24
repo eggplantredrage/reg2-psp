@@ -245,7 +245,7 @@ bool InputDevices::game_pads_init()
 {
     if (gpDInput)
     {
-#if defined(__clang__) || (_MSC_VER <= 1200)
+#if (defined(__clang__) || defined(__GNUC__)) || (_MSC_VER <= 1200)
     #pragma comment(lib, "DInput.lib")
         // VC6-compatible path
         if (FAILED(DirectInputCreateA(gHInstance, 0x700, &gpDInput, NULL)))

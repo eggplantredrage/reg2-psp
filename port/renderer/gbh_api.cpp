@@ -57,8 +57,10 @@ struct TexData
 // What every texel of a 16-bit TGA image is, as ImageTexel expands it: opaque, 5-6-5 bits by replication.
 const u32 kImageTexels = RTX_KNOWN | RTX_OPAQUE | RTX_BINARY | RTX_565;
 
-#if defined(__3DS__)
-const s32 kImageShift = 1; // the top screen shows the 640x480 frontend at half size, so images are kept at that size
+#if defined(__3DS__) || defined(__PSP__)
+// The top screen (the PSP's 480x272 screen, at 0.57) shows the 640x480 frontend at about half size, so images are
+// kept at that size: on the PSP that also keeps them under the GE's 512 texel limit.
+const s32 kImageShift = 1;
 #else
 const s32 kImageShift = 0;
 #endif

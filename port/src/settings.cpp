@@ -73,8 +73,8 @@ const Language kLanguages[] = {{'e', L"ENGLISH"}, {'f', L"FRANCAIS"}, {'g', L"DE
 const s32 kNumLanguages = sizeof(kLanguages) / sizeof(kLanguages[0]);
 
 const wchar_t* const kTextSpeeds[] = {L"VERY FAST", L"FAST", L"NORMAL", L"SLOW", L"VERY SLOW"};
-#if defined(__3DS__)
-// The frame loop paces on the 59.83 Hz refresh: anything above 60 would draw at 60.
+#if defined(__3DS__) || defined(__PSP__)
+// The frame loop paces on the 59.83 Hz refresh (the PSP's is 59.94): anything above 60 would draw at 60.
 const s32 kMaxFpsValues[] = {30, 60};
 #else
 const s32 kMaxFpsValues[] = {30, 60, 120, 144, 240, 0};

@@ -53,7 +53,7 @@ __attribute__((constructor(101))) static void EnterGameFolderAtStart()
 {
     EnterGameFolder(__argc, __argv);
 }
-#elif defined(__3DS__)
+#elif defined(__3DS__) || defined(__PSP__)
 // newlib passes constructors no arguments.
 __attribute__((constructor(101))) static void EnterGameFolderAtStart()
 {

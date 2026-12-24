@@ -33,5 +33,21 @@
 
 #define __forceinline inline
 
+// GCC (the PSP's psp-g++; clang is no option there, as it has no MIPS EABI) lacks the MSVC keywords that clang's
+// -fms-extensions takes: calling conventions are the one MIPS convention, __declspec is dropped.
+#if defined(__GNUC__) && !defined(__clang__)
+#define __stdcall
+#define _stdcall
+#define __cdecl
+#define _cdecl
+#define __fastcall
+#define __thiscall
+#define __declspec(x)
+#define __int64 long long
+#define __int32 int
+#define __int16 short
+#define __int8 char
+#endif
+
 #include "crt.hpp"
 #include "wstr.hpp"

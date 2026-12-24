@@ -5,6 +5,16 @@
   </picture>
 </p>
 
+# reG2 PSP
+
+GTA2 on the Sony PSP: a port of [reG2-3DS](https://github.com/reG2-project/reG2-3DS) (itself built on
+[reG2](https://github.com/reG2-project/reG2) and CriminalRETeam's
+[gta2_re](https://github.com/CriminalRETeam/gta2_re)) to the PSP-2000 and later, by Kevin LeBlanc (eggplant48).
+The PSP backend is in `port/psp/`; building, installing, the design and the status are in
+[`port/docs/psp.md`](port/docs/psp.md). You need your own copy of the PC game's data; none is included.
+
+The rest of this README is reG2-3DS's, about the 3DS build, which this repository still contains.
+
 # reG2 3DS
 
 GTA2 running natively on the Nintendo 3DS.

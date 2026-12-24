@@ -111,8 +111,15 @@ s32 Abs(s32 v)
 
 s32 Lerp(s32 prev, s32 cur, f32 alpha)
 {
+#if defined(__PSP__)
+    // No double precision on the PSP's FPU: the step's part in float, added to the exact integer (a step is short,
+    // so the float is as exact as the double was).
+    const f32 d = static_cast<f32>(cur - prev) * alpha;
+    return prev + static_cast<s32>(d < 0 ? d - 0.5f : d + 0.5f);
+#else
     const f64 v = prev + static_cast<f64>(cur - prev) * alpha;
     return static_cast<s32>(v < 0 ? v - 0.5 : v + 0.5);
+#endif
 }
 
 // The shortest way round, in [-720, 720).
