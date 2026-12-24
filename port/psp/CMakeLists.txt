@@ -97,8 +97,8 @@ target_link_options(gta2 PRIVATE -Wl,-Map,gta2.map)
 # The XMB's title, art and sound, if present in GTA2_PSP_XMB_DIR: ICON0.PNG (144x80), PIC1.PNG (480x272, the
 # background), SND0.AT3 (ATRAC3 in RIFF, 44.1 kHz, under 500 KB: about 30 s at 132 kbps; atracdenc -e atrac3
 # --container riff makes one), ICON1.PMF (the video played while the icon is highlighted: 144x80 H.264 in PSMF;
-# port/psp/tools/mkpmf.py makes one). SND0.AT3 and ICON1.PMF together must stay under 500 KB (atracdenc -e atrac3_lp4
-# halves the sound's size). The repository has none, so the game's own art stays out of what is shared.
+# port/psp/tools/mkpmf.py makes one). SND0.AT3 and ICON1.PMF together must stay under 500 KB. Keep the sound at
+# ATRAC3 132 kbps: the XMB played no sound at 66 kbps (atrac3_lp4). The repository has none, so the game's own art stays out of what is shared.
 set(GTA2_PSP_TITLE "reG2" CACHE STRING "The XMB's title")
 set(GTA2_PSP_XMB_DIR ${CMAKE_CURRENT_LIST_DIR}/xmb CACHE PATH "Folder of ICON0.PNG, ICON1.PMF, PIC1.PNG and SND0.AT3 for the EBOOT")
 set(pbp_args TARGET gta2 TITLE "${GTA2_PSP_TITLE}" VERSION ${version_short} MEMSIZE 1)
