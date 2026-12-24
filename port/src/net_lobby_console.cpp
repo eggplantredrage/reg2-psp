@@ -151,7 +151,7 @@ std::string DefaultName()
 
 std::vector<Connection> Connections()
 {
-    return {{"Local network (TCP/IP): PCs and PSPs on Wi-Fi", false}};
+    return {{"Local network (TCP/IP): PCs and PSPs on Wi-Fi", false}, {"Offline: play against bots", false, true}};
 }
 
 void Wait()

@@ -117,7 +117,7 @@ else()
 
     add_executable(gta2 ${lib_src} ${ROOT}/test.cpp ${ROOT}/StdAfx.cpp
         ${ROOT}/Source/3rdParty/bink.cpp
-        src/debug_stubs.cpp src/menu.cpp src/options_menu.cpp src/pause_menu.cpp src/lights.cpp src/shadows.cpp src/settings.cpp src/game_hooks.cpp src/frame_loop.cpp src/interpolation.cpp src/logic_opts.cpp src/prefetch.cpp src/zone_index.cpp src/view.cpp src/day_night.cpp src/twin_stick.cpp src/hud_screen.cpp src/platform.cpp src/net_lobby.cpp src/net_lobby_console.cpp ${compat_src})
+        src/debug_stubs.cpp src/menu.cpp src/options_menu.cpp src/pause_menu.cpp src/lights.cpp src/shadows.cpp src/settings.cpp src/game_hooks.cpp src/frame_loop.cpp src/interpolation.cpp src/logic_opts.cpp src/prefetch.cpp src/zone_index.cpp src/view.cpp src/day_night.cpp src/twin_stick.cpp src/hud_screen.cpp src/platform.cpp src/net_lobby.cpp src/net_lobby_console.cpp src/net_bots.cpp ${compat_src})
     target_compile_definitions(gta2 PRIVATE GTA2_PORT_SDL)
     target_link_libraries(gta2 PRIVATE gta2gl gta2setup SDL3::SDL3)
     if(openal_runtime)

@@ -1,4 +1,7 @@
 #include "NetPlay.hpp"
+#if defined(GTA2_PORT_SDL)
+#include "../port/src/net_bots.hpp"
+#endif
 #include "Globals.hpp"
 #include "crt_stubs.hpp"
 #include "debug.hpp"
@@ -1974,6 +1977,11 @@ bool NetPlay::WaitForPlayersSync()
         }
     }
 
+#if defined(GTA2_PORT_SDL)
+    // The offline game's bots answer nothing: they are in step by being on this machine.
+    waitingForAck &= ~PortBots::SlotMask();
+    waitingForSync &= ~PortBots::SlotMask();
+#endif
     while ((waitingForSync || waitingForAck) && !bTimedOut)
     {
         if (Receive(&pData, &dataLen, &recvId, &senderId))

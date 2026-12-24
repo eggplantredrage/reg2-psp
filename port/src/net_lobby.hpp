@@ -57,6 +57,7 @@ struct Connection
 {
     const char* mName;
     bool mAdhoc;
+    bool mOffline = false; // no network: a game with bots
 };
 std::vector<Connection> Connections();
 // Waits about a frame.

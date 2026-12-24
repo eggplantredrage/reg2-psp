@@ -66,13 +66,30 @@ uint32_t NowMs()
 #endif
 }
 
+namespace
+{
+// No network: what is sent goes nowhere (to the bots, which answer in the game itself).
+class LocalTransport : public Transport
+{
+  public:
+    bool SendTo(const Addr&, const void*, int) override { return true; }
+    bool SendDiscovery(const void*, int) override { return true; }
+    int Receive(Addr*, void*, int) override { return 0; }
+    void Describe(const Addr&, char* pOut, int size) override { snprintf(pOut, size, "local"); }
+};
+} // namespace
+
 #ifdef PORTNET_NONE
-bool HasProvider(Provider)
+bool HasProvider(Provider provider)
 {
-    return false;
+    return provider == kProviderLocal;
 }
-Transport* Open(Provider, const char*, const char** ppError)
+Transport* Open(Provider provider, const char*, const char** ppError)
 {
+    if (provider == kProviderLocal)
+    {
+        return new LocalTransport;
+    }
     *ppError = "no network in this build";
     return 0;
 }
@@ -522,12 +539,16 @@ bool HasProvider(Provider provider)
 #if defined(__PSP__)
     return true;
 #else
-    return provider == kProviderUdp;
+    return provider != kProviderAdhoc;
 #endif
 }
 
 Transport* Open(Provider provider, const char* pHost, const char** ppError)
 {
+    if (provider == kProviderLocal)
+    {
+        return new LocalTransport;
+    }
 #if defined(__PSP__)
     if (provider == kProviderAdhoc)
     {

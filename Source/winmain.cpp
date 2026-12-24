@@ -71,6 +71,7 @@
 #endif
 #if defined(GTA2_PORT_SDL)
 #include "../port/src/net_lobby.hpp"
+#include "../port/src/net_bots.hpp"
 #endif
 
 DEFINE_STATIC_GLOBAL(u8, sNetDisconnectPlayersBits, 0x6F56B8);
@@ -1060,6 +1061,11 @@ EXPORT void Net_Receive_Players_Inputs()
             waiting_bits |= 1 << i;
         }
     }
+
+#if defined(GTA2_PORT_SDL)
+    // The offline game's bots (port/src/net_bots.cpp): their inputs are made here, not waited for.
+    waiting_bits &= ~PortBots::FillInputs(&sCurrentNetInputs, sNetworkPlayerIdx);
+#endif
 
     u32 start_time = timeGetTime();
     sTotalNetworkTime = 0;

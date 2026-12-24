@@ -1,6 +1,7 @@
 // Network games without the Windows lobby: see net_lobby.hpp. It does what NetUi's dialog does (NetUi.cpp's
 // OnWmCommand, OnTimer and callbacks) through the same NetPlay calls, so the games it sets up are the original's.
 #include "net_lobby.hpp"
+#include "net_bots.hpp"
 #include "NetPlay.hpp"
 #include "NetUi.hpp"
 #include "registry.hpp"
@@ -16,12 +17,18 @@ EXTERN_GLOBAL(s32, bStartNetworkGame);
 
 HRESULT port_CreateDirectPlayLobby(LPDIRECTPLAYLOBBY* ppLobby);
 const GUID& port_DirectPlayAdhocGuid();
+const GUID& port_DirectPlayLocalGuid();
+DWORD port_DirectPlayAddBot(const wchar_t* pName, DWORD group);
+void port_DirectPlayRemoveBot(DWORD id);
 
 namespace PortLobby
 {
 namespace
 {
 bool sBackToSingle;
+bool sOffline;
+
+const char* const kBotNames[] = {"Zaibatsu", "Loony", "Yakuza", "Redneck", "Scientist", "Krishna", "Russian", "Rasta"};
 
 std::string Narrow(const wchar_t* p)
 {
@@ -181,6 +188,8 @@ enum Row
     kRowTime,
     kRowPolice,
     kRowSpeed,
+    kRowBots,
+    kRowSkill,
     kNumRows,
 };
 
@@ -203,8 +212,59 @@ std::string SettingText(NetUi* pUi, int row)
             return g.mGameTimeLimit ? Num("Time limit: ", g.mGameTimeLimit) + " min" : std::string("Time limit: none");
         case kRowPolice:
             return std::string("Police: ") + (g.mPoliceOn ? "on" : "off");
-        default:
+        case kRowSpeed:
             return std::string("Speed: ") + SpeedName(g.mGameSpeed);
+        case kRowBots:
+            return Num("Bots: ", PortBots::Count());
+        default:
+            return std::string("Bot skill: ") + (PortBots::Skill() == 0 ? "easy" : PortBots::Skill() == 1 ? "normal" : "hard");
+    }
+}
+
+// The bots in the session: as many as asked for, in the game's group.
+void SetBotCount(int want)
+{
+    int humans = 0;
+    for (int i = 0; i < MAX_PLAYERS; i++)
+    {
+        humans += gNetPlay.mN2.mPlayers[i].mInUse ? 1 : 0;
+    }
+    humans -= PortBots::Count();
+    if (want > MAX_PLAYERS - humans)
+    {
+        want = MAX_PLAYERS - humans;
+    }
+    if (want < 0)
+    {
+        want = 0;
+    }
+    while (PortBots::Count() > want)
+    {
+        const u32 id = PortBots::Id(PortBots::Count() - 1);
+        port_DirectPlayRemoveBot(id);
+        PortBots::Remove(id);
+    }
+    while (PortBots::Count() < want)
+    {
+        wchar_t name[32];
+        const char* n = kBotNames[PortBots::Count() % 8];
+        size_t k = 0;
+        for (; n[k] && k < 31; k++)
+        {
+            name[k] = (unsigned char)n[k];
+        }
+        name[k] = 0;
+        const u32 id = port_DirectPlayAddBot(name, gNetPlay.mN2.mGroupId);
+        if (!id)
+        {
+            break;
+        }
+        PortBots::Add(id);
+    }
+    // NetPlay takes them in from the system messages.
+    for (int i = 0; i < 4; i++)
+    {
+        gNetPlay.NetworkTick();
     }
 }
 
@@ -245,6 +305,12 @@ void ChangeSetting(NetUi* pUi, int row, int dir)
             break;
         case kRowSpeed:
             pUi->SetSetting(5, (g.mGameSpeed + 3 + dir) % 3);
+            break;
+        case kRowBots:
+            SetBotCount(PortBots::Count() + dir);
+            break;
+        case kRowSkill:
+            PortBots::SetSkill((PortBots::Skill() + 3 + dir) % 3);
             break;
     }
 }
@@ -349,7 +415,9 @@ bool ChooseConnection()
     }
     // As the GTA2 Manager wrote it: the provider's GUID, and a compound address with it (and an empty host for
     // TCP/IP, to find games by broadcast).
-    const GUID sp = conns[choice].mAdhoc ? port_DirectPlayAdhocGuid() : DPSPGUID_TCPIP;
+    sOffline = conns[choice].mOffline;
+    const GUID sp = sOffline ? port_DirectPlayLocalGuid() : conns[choice].mAdhoc ? port_DirectPlayAdhocGuid() : DPSPGUID_TCPIP;
+    const bool oneElement = conns[choice].mAdhoc || sOffline;
     LPDIRECTPLAYLOBBY pLobby = 0;
     port_CreateDirectPlayLobby(&pLobby);
     IDirectPlayLobby2* pLobby2 = 0;
@@ -364,16 +432,16 @@ bool ChooseConnection()
     e[1].dwDataSize = sizeof(kNoHost);
     e[1].lpData = const_cast<wchar_t*>(kNoHost);
     DWORD size = 0;
-    pLobby2->CreateCompoundAddress(e, conns[choice].mAdhoc ? 1 : 2, NULL, &size);
+    pLobby2->CreateCompoundAddress(e, oneElement ? 1 : 2, NULL, &size);
     std::vector<BYTE> address(size);
-    pLobby2->CreateCompoundAddress(e, conns[choice].mAdhoc ? 1 : 2, address.data(), &size);
+    pLobby2->CreateCompoundAddress(e, oneElement ? 1 : 2, address.data(), &size);
     pLobby2->Release();
     HKEY hKey;
     gRegistry.CreateNetworkRoot(&hKey);
     gRegistry.Set_Binary(hKey, "UseProtocol", reinterpret_cast<const BYTE*>(&sp), sizeof(GUID));
     gRegistry.Set_Binary(hKey, "UseConnection", address.data(), size);
     RegCloseKey(hKey);
-    PortLobbyView::Show("GTA 2 - MULTIPLAYER", std::vector<PortLobbyView::Line>(), 0, "", "Connecting...");
+    PortLobbyView::Show("GTA 2 - MULTIPLAYER", std::vector<PortLobbyView::Line>(), 0, "", sOffline ? "Setting up..." : "Connecting...");
     fprintf(stderr, "lobby: connection %s\n", conns[choice].mName);
     return true;
 }
@@ -421,6 +489,12 @@ int Run(NetUi* pUi)
     const char* pAuto = getenv("GTA2_NET_AUTO");
     const int autoPlayers = getenv("GTA2_NET_PLAYERS") ? atoi(getenv("GTA2_NET_PLAYERS")) : 2;
     uint32_t frames = 0;
+    PortBots::Clear();
+    if (const char* p = getenv("GTA2_NET_BOT_SKILL"))
+    {
+        PortBots::SetSkill(atoi(p));
+    }
+    bool offlineHosted = false;
 
     while (true)
     {
@@ -461,6 +535,33 @@ int Run(NetUi* pUi)
             lines.push_back(l);
             actions.push_back(action);
         };
+        // Offline: straight to hosting, with bots for the other players.
+        if (sOffline && !offlineHosted)
+        {
+            offlineHosted = true;
+            NetworkGameSettings settings = pUi->mGameSettings;
+            Network_Buffer groupData = {&settings, sizeof(NetworkGameSettings)};
+            Network_Buffer playerData = {NULL, 0};
+            wchar_t sessionW[260];
+            Widen(sessionW, name + "'s Game", 260);
+            if (gNetPlay.HostSession(sessionW, nameW, &groupData, &playerData))
+            {
+                screen = kHosting;
+                cursor = -1;
+                const char* p = getenv("GTA2_NET_BOTS");
+                SetBotCount(p ? atoi(p) : 3);
+                if (const char* t = getenv("GTA2_NET_TIME")) // tests: the time limit in minutes
+                {
+                    pUi->SetSetting(7, atoi(t));
+                }
+                status = "Offline: you against the bots";
+            }
+            else
+            {
+                status = "Could not set up the game.";
+            }
+            continue;
+        }
         const char* title = "GTA 2 - MULTIPLAYER";
         const char* help = "X: OK   O: back";
         const std::vector<std::string> players = Players();
@@ -483,7 +584,7 @@ int Run(NetUi* pUi)
         }
         else
         {
-            title = screen == kHosting ? "GTA 2 - HOSTING" : "GTA 2 - JOINED";
+            title = sOffline ? "GTA 2 - OFFLINE" : screen == kHosting ? "GTA 2 - HOSTING" : "GTA 2 - JOINED";
             add(Item(Num("Players ", (long)players.size()) + Num("/", pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount) + ":",
                      false),
                 -1);
@@ -495,14 +596,22 @@ int Run(NetUi* pUi)
             add(Item("", false), -1);
             for (int r = 0; r < kNumRows; r++)
             {
+                if ((r == kRowBots || r == kRowSkill) && !(screen == kHosting && (sOffline || PortBots::Count())))
+                {
+                    continue; // bots are for the offline game
+                }
                 add(Item(SettingText(pUi, r), screen == kHosting), screen == kHosting ? 200 + r : -1);
             }
             add(Item("", false), -1);
             if (screen == kHosting)
             {
                 const bool ready = players.size() == pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount && players.size() > 1;
-                add(Item(ready ? "START GAME" : "Start game (when the map's players are in)", ready, !ready), ready ? 102 : -1);
-                help = "Left/Right: change   X: OK   O: close the game";
+                add(Item(ready         ? "START GAME"
+                         : sOffline    ? "Start game (add a bot, or pick a map for this many)"
+                                       : "Start game (when the map's players are in)",
+                         ready, !ready),
+                    ready ? 102 : -1);
+                help = sOffline ? "Left/Right: change   X: OK   O: back" : "Left/Right: change   X: OK   O: close the game";
             }
             else
             {
@@ -540,7 +649,7 @@ int Run(NetUi* pUi)
             {
                 key = PortLobbyView::kOk, action = 0;
             }
-            else if (screen == kHosting && (int)players.size() >= autoPlayers)
+            else if (screen == kHosting && (int)players.size() >= (sOffline ? 2 : autoPlayers))
             {
                 MatchMapToPlayers(pUi, (u32)players.size());
                 if (players.size() == pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount)
@@ -621,8 +730,14 @@ int Run(NetUi* pUi)
                 }
                 else if (action == 101)
                 {
-                    if (screen == kMain)
+                    if (screen == kMain || sOffline)
                     {
+                        if (screen != kMain)
+                        {
+                            SetBotCount(0);
+                            gNetPlay.Disconnect();
+                        }
+                        PortBots::Clear();
                         PortLobbyView::End();
                         sBackToSingle = true;
                         return 0;

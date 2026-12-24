@@ -25,6 +25,8 @@
 // The ad hoc provider's GUID (none is DirectX's): {8F2C1A40-6B1E-4C59-9A3D-52B4E8D6C2A1}.
 // DirectPlay's DPAID_TotalSize: the first element of every compound address, its whole size.
 static const GUID kTotalSizeGuid = {0x1318F560, 0x912C, 0x11D0, {0x9D, 0xAA, 0x00, 0xA0, 0xC9, 0x0A, 0x43, 0xCB}};
+// The port's own provider for games with bots alone: {8F2C1A41-6B1E-4C59-9A3D-52B4E8D6C2A1}.
+static const GUID kLocalSpGuid = {0x8F2C1A41, 0x6B1E, 0x4C59, {0x9A, 0x3D, 0x52, 0xB4, 0xE8, 0xD6, 0xC2, 0xA1}};
 static const GUID kAdhocSpGuid = {0x8F2C1A40, 0x6B1E, 0x4C59, {0x9A, 0x3D, 0x52, 0xB4, 0xE8, 0xD6, 0xC2, 0xA1}};
 
 #ifndef DPERR_NOMESSAGES
@@ -326,7 +328,7 @@ PortDirectPlay* sCurrent; // the one the lobby and the transports' callers refer
 class PortDirectPlay : public IDirectPlay3
 {
   public:
-    PortDirectPlay() { sCurrent = this; }
+    PortDirectPlay() {}
     ~PortDirectPlay()
     {
         CloseSession(true);
@@ -456,7 +458,9 @@ class PortDirectPlay : public IDirectPlay3
                 }
             }
         }
-        const PortNet::Provider provider = sp == kAdhocSpGuid ? PortNet::kProviderAdhoc : PortNet::kProviderUdp;
+        const PortNet::Provider provider = sp == kAdhocSpGuid  ? PortNet::kProviderAdhoc
+                                           : sp == kLocalSpGuid ? PortNet::kProviderLocal
+                                                                : PortNet::kProviderUdp;
         delete mpTransport;
         const char* pError = "";
         mpTransport = PortNet::Open(provider, host.c_str(), &pError);
@@ -465,7 +469,7 @@ class PortDirectPlay : public IDirectPlay3
             fprintf(stderr, "dplay: %s: %s\n", provider == PortNet::kProviderAdhoc ? "ad hoc" : "UDP", pError);
             return DPERR_NOCONNECTION;
         }
-        fprintf(stderr, "dplay: %s ready%s%s\n", provider == PortNet::kProviderAdhoc ? "ad hoc" : "UDP", host.empty() ? "" : ", host ",
+        fprintf(stderr, "dplay: %s ready%s%s\n", provider == PortNet::kProviderAdhoc ? "ad hoc" : provider == PortNet::kProviderLocal ? "offline" : "UDP", host.empty() ? "" : ", host ",
                 host.c_str());
         return DP_OK;
     }
@@ -538,6 +542,7 @@ class PortDirectPlay : public IDirectPlay3
             return DPERR_NOCONNECTION;
         }
         CloseSession(false);
+        sCurrent = this; // the one with the session, for the bots
         if (flags & DPOPEN_CREATE)
         {
             mIsHost = true;
@@ -928,7 +933,53 @@ class PortDirectPlay : public IDirectPlay3
     STDMETHOD(GetPlayerAccount)(DPID, DWORD, LPVOID, LPDWORD) { return DPERR_UNSUPPORTED; }
     STDMETHOD(GetPlayerFlags)(DPID, LPDWORD) { return DPERR_UNSUPPORTED; }
 
+    // Bots: players of their own machines (kBotMachine and up) that the host makes, as if they had joined; what is
+    // sent to them goes nowhere, and their inputs come from the game (port/src/net_bots.cpp).
+    DPID AddBot(const std::u16string& name, DPID group)
+    {
+        if (!mOpen || !mIsHost)
+        {
+            return 0;
+        }
+        const uint32_t machine = kBotMachine + mNextBot++;
+        const DPID id = HostCreatePlayer(name, std::vector<uint8_t>(), machine);
+        Writer w;
+        w.U8(kOpAddToGroup);
+        w.U32(group);
+        w.U32(id);
+        HostApplyOp(w.mBuf, machine);
+        return id;
+    }
+
+    void RemoveBot(DPID id)
+    {
+        auto it = mPlayers.find(id);
+        if (!mOpen || !mIsHost || it == mPlayers.end() || it->second.mMachine < kBotMachine)
+        {
+            return;
+        }
+        const uint32_t machine = it->second.mMachine;
+        for (auto& g : mGroups)
+        {
+            if (g.second.mMembers.count(id))
+            {
+                Writer w;
+                w.U8(kOpDeleteFromGroup);
+                w.U32(g.first);
+                w.U32(id);
+                HostApplyOp(w.mBuf, machine);
+            }
+        }
+        Writer w;
+        w.U8(kOpDestroyPlayer);
+        w.U32(id);
+        HostApplyOp(w.mBuf, machine);
+    }
+
   private:
+    static const uint32_t kBotMachine = 1000;
+    uint32_t mNextBot = 0;
+
     struct Found
     {
         Addr mHost;
@@ -1471,6 +1522,10 @@ class PortDirectPlay : public IDirectPlay3
         }
         for (uint32_t m : machines)
         {
+            if (m == senderMachine)
+            {
+                continue; // a machine's own players have it already (the bots' machines among them)
+            }
             if (m == mMachine)
             {
                 Reader r(msg.data() + 9, msg.size() - 9);
@@ -2062,6 +2117,24 @@ class PortDirectPlayLobby : public IDirectPlayLobby2
 const GUID& port_DirectPlayAdhocGuid()
 {
     return kAdhocSpGuid;
+}
+
+const GUID& port_DirectPlayLocalGuid()
+{
+    return kLocalSpGuid;
+}
+
+DWORD port_DirectPlayAddBot(const wchar_t* pName, DWORD group)
+{
+    return sCurrent ? sCurrent->AddBot(FromWide(pName), group) : 0;
+}
+
+void port_DirectPlayRemoveBot(DWORD id)
+{
+    if (sCurrent)
+    {
+        sCurrent->RemoveBot(id);
+    }
 }
 
 // For compat's CoCreateInstance (kernel.cpp) and DirectPlayLobbyCreateW (dll.cpp).

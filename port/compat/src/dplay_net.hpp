@@ -38,6 +38,7 @@ enum Provider
 {
     kProviderUdp,   // DPSPGUID_TCPIP: "Wi-Fi" on the PSP, the network on a PC
     kProviderAdhoc, // the PSP's ad hoc mode
+    kProviderLocal, // no network: a game with bots alone
 };
 
 // Whether this build offers the provider (ad hoc on the PSP only).

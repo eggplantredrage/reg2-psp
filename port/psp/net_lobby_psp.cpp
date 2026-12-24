@@ -182,7 +182,9 @@ std::string DefaultName()
 
 std::vector<Connection> Connections()
 {
-    return {{"Ad hoc: PSP to PSP, no router", true}, {"Wi-Fi: PSPs and PCs on one network", false}};
+    return {{"Ad hoc: PSP to PSP, no router", true},
+            {"Wi-Fi: PSPs and PCs on one network", false},
+            {"Offline: play against bots", false, true}};
 }
 
 void Wait()

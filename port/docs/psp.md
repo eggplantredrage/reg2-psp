@@ -143,6 +143,38 @@ east, square west, triangle north. They use only the stick, d-pad, L, R and the 
 (ZR's alternative fire has no button). CONTROLS CLASSIC, MODERN and CLASSIC D-PAD as on the 3DS; no TWIN STICK (one
 stick). START and SELECT as on the 3DS.
 
+## Multiplayer
+
+GTA2's network game (`NetPlay`: DirectPlay 3, the players' inputs in lockstep) on the port's own DirectPlay, with a
+lobby in place of the Windows dialog. Hold SELECT while the game starts (or `GTA2_NET=1`) for the multiplayer menu;
+the connection comes first:
+
+- **Ad hoc**: PSP to PSP, no router (PDP datagrams in an ad hoc group named GTA2).
+- **Wi-Fi**: PSPs and PCs on one network (UDP on port 47624; games found by broadcast). The PSP uses the first
+  connection in Settings > Network Settings, or `GTA2_PSP_WIFI_PROFILE`.
+- **Offline**: you against bots, no network at all.
+
+Then host or join; the host picks the map, game type (frags, points, tag), limit, time, police and speed, and
+starts once as many players are in as the map is for (the map follows the number who joined). Up to 6 players.
+
+| File | |
+|---|---|
+| `compat/src/dplay_port.cpp` | The DirectPlay 3 subset GTA2 uses. The host holds the session: it numbers players and groups, applies every change and sends it to all, so each machine keeps the same copy (what `EnumGroups` and `GetGroupData` read). Messages go through the host. Every message but the discovery arrives once and in order (numbered, acked, sent again after 200 ms). Little-endian and written byte by byte, the same on a PC and a PSP. |
+| `compat/src/dplay_net.cpp` | The datagram transports: UDP (BSD sockets; on the PSP after `sceNetApctlConnect`), PSP ad hoc PDP, and none (offline). |
+| `src/net_lobby.cpp` | The lobby: what NetUi's dialog did (Join, Create, the settings, Start) through the same `NetPlay` calls. Drawn on the PSP's debug screen before the GE starts (`psp/net_lobby_psp.cpp`), in the terminal on a PC (`src/net_lobby_console.cpp`). |
+| `src/net_bots.cpp` | The offline game's bots: players the host adds to its session (`port_DirectPlayAddBot`); each tick `Net_Receive_Players_Inputs` takes their buttons from here instead of waiting for them. They turn, walk, shoot when lined up, go round what blocks them (jumping now and then), take cars when far, fire car guns. Skill: easy, normal, hard. `GTA2_BOT_LOG=1` logs what they do. |
+
+Cross-play with a PC: the Linux build has the same DirectPlay; start it with `-N` from a terminal and pick the
+local network there. Both ends must be on the same LAN (broadcast), or `GTA2_NET_HOST=<address of the host>` on the
+one that joins. The PC build of this was only syntax-checked here, not run.
+
+Test variables: `GTA2_NET_CONNECTION` (0, 1, 2: the connection without asking), `GTA2_NET_AUTO=host|join` (no
+buttons; the host starts when `GTA2_NET_PLAYERS` are in), `GTA2_NET_NAME`, `GTA2_NET_BOTS`, `GTA2_NET_BOT_SKILL`,
+`GTA2_NET_TIME`, `GTA2_NET_DROP` (percent of UDP datagrams lost, to test the resends), `GTA2_NET_PORT`.
+
+Two emulated PSPs: `PPSSPPHeadless --instance=1 --adhoc-server` and `--instance=2`, each with its own
+`--memstick`, sharing `--sync-file` (4096 zero bytes) with `--sync-count=2`.
+
 ## Tested in PPSSPP
 
 `PPSSPPHeadless --memstick=<dir>` with the PC data in `<dir>/PSP/GAME/reG2/data`, `GTA2_INPUT=100:pad.a,160:pad.a`
@@ -157,6 +189,8 @@ stick). START and SELECT as on the 3DS.
 | Twelve cars burning and blowing up, 4 stars | 30 fps (60 with FRAME LIMIT 60) after the mixer fix; 6.9 s a frame before |
 | Memory | 28.8 to 29.3 MB of heap in use in the city, textures 1.4 to 1.9 MB, nothing evicted |
 | Sound | the PSP audio driver, frontend music and game sounds (`--dump-audio`) |
+| Ad hoc, two PSPs | lobby found the game, both loaded Downtown 2P, clocks in step, the same DRAWN! scoreboard at the time limit |
+| Offline, three bots | 4-player Downtown; the bots find their way out and close in on the nearest player |
 
 PPSSPP's CPU timing is not the hardware's: the frame rates say there is no pathological slowdown left, not that a
 PSP keeps them.
@@ -175,7 +209,9 @@ PSP keeps them.
      words with `*reinterpret_cast<u32*>`; off x86 they go through `memcpy`.
    - Checked and aligned: the high score file's records (multiples of 4 bytes), `car_info` and the zones (bytes),
      the sprite deltas (read byte by byte off x86), the `#pragma pack(1)` structures (GCC's unaligned accesses).
-   - Left: `NetPlay.cpp` writes packet fields unaligned the same way; multiplayer has no PSP network code anyway.
+   - `NetPlay.cpp` wrote and read packet fields unaligned the same way: those go through `memcpy` off x86, and
+     `ReceiveGameMessage` hands the payload on from an aligned copy. A two-PSP ad hoc game under the interpreter
+     with buttons pressed on both ran clean.
    - Interpreter run, fresh install, clean: the first start, the frontend, Downtown, twelve cars blown up with four
      stars, a car spawned (45 emulated seconds). Not yet: a mission, the pause menu, back to the frontend.
 3. **Memory.** 29 MB of heap in the city leaves about 15 MB on a PSP-2000. Going back to the frontend after a game was
