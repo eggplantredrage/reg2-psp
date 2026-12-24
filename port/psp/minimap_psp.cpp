@@ -121,12 +121,17 @@ void BuildSprites(GuRenderer& r)
 
 // The ground (each block's lid colour, lighter when taller), the territories' borders in their gang's colour, and the
 // territory under the player tinted.
-bool BuildMap(GuRenderer& r)
+bool BuildMap(GuRenderer& r, bool ground)
 {
-    sGround.resize(kMapSize * kMapSize);
-    sHeights.resize(kMapSize * kMapSize);
+    // The ground is the city's, read when it changes; a territory crossed or taken only redraws the borders and
+    // the tint (reading the whole map each time hitched the frame).
+    if (ground || sGround.empty())
+    {
+        sGround.resize(kMapSize * kMapSize);
+        sHeights.resize(kMapSize * kMapSize);
+        MinimapGame::ReadGround(sGround.data(), sHeights.data());
+    }
     sOwners.resize(kMapSize * kMapSize);
-    MinimapGame::ReadGround(sGround.data(), sHeights.data());
     MinimapGame::ReadOwners(sView.arrows, sOwners.data());
     memcpy(sMapArrows, sView.arrows, sizeof(sMapArrows));
     sMapGang = sView.gang;
@@ -265,12 +270,12 @@ void Draw(GuRenderer& r)
         }
         sCity = city;
         BuildSprites(r);
-        sMapOk = BuildMap(r);
+        sMapOk = BuildMap(r, true);
         fprintf(stderr, "psp: minimap built for the city\n");
     }
     else if (sView.gang != sMapGang || memcmp(sView.arrows, sMapArrows, sizeof(sMapArrows)) != 0 || r.Evicted(spMap))
     {
-        sMapOk = BuildMap(r);
+        sMapOk = BuildMap(r, false);
     }
     if (!sMapOk)
     {

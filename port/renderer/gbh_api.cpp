@@ -345,7 +345,42 @@ RTexture* Resolve(STexture* pTexture, int variant)
     return pData->mTex[variant];
 }
 
+// The last palettes worked out, by palette, variant and colour depth: a sprite's frames and a block's faces
+// share theirs, so most conversions find it here.
+struct PalCacheEntry
+{
+    const PalEntry* mPal;
+    int mVariant;
+    bool mTrueColour;
+    u32 mRgba[256];
+    u8 mBits[256];
+};
+PalCacheEntry gPalCache[8];
+u32 gPalCacheNext;
+
+void PaletteRgbaUncached(const PalEntry* pPal, int variant, u32* pRgba, u8* pBits);
+
 void PaletteRgba(const PalEntry* pPal, int variant, u32* pRgba, u8* pBits)
+{
+    for (PalCacheEntry& e : gPalCache)
+    {
+        if (e.mPal == pPal && e.mVariant == variant && e.mTrueColour == gTrueColour)
+        {
+            memcpy(pRgba, e.mRgba, sizeof(e.mRgba));
+            memcpy(pBits, e.mBits, sizeof(e.mBits));
+            return;
+        }
+    }
+    PalCacheEntry& e = gPalCache[gPalCacheNext++ % 8];
+    PaletteRgbaUncached(pPal, variant, e.mRgba, e.mBits);
+    e.mPal = pPal;
+    e.mVariant = variant;
+    e.mTrueColour = gTrueColour;
+    memcpy(pRgba, e.mRgba, sizeof(e.mRgba));
+    memcpy(pBits, e.mBits, sizeof(e.mBits));
+}
+
+void PaletteRgbaUncached(const PalEntry* pPal, int variant, u32* pRgba, u8* pBits)
 {
     for (s32 i = 0; i < 256; i++)
     {
@@ -1293,6 +1328,10 @@ GBH_EXPORT u32 GTA2_CC gbh_RegisterPalette(s32 palId, u32* pData)
         gPals[palId] = pPal;
     }
     pPal->mGame = pData;
+    for (PalCacheEntry& e : gPalCache)
+    {
+        e.mPal = e.mPal == pPal ? 0 : e.mPal;
+    }
     p = pData;
     for (s32 i = 0; i < 256; i++, p += 64)
     {
@@ -1307,6 +1346,10 @@ GBH_EXPORT void GTA2_CC gbh_FreePalette(s32 palId)
 {
     if (palId >= 0 && palId < 16384)
     {
+        for (PalCacheEntry& e : gPalCache)
+        {
+            e.mPal = e.mPal == gPals[palId] ? 0 : e.mPal;
+        }
         delete gPals[palId];
         gPals[palId] = 0;
     }

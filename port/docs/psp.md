@@ -190,11 +190,11 @@ The 32 MB mode, against the 64 MB one (the city's heap: about 30 MB down to 13.7
 
 | | 64 MB | 32 MB |
 |---|---|---|
-| Sound banks (the level's 6 MB, the pause menu's) | 16-bit | IMA ADPCM in 64-sample blocks that decode alone (`miles.cpp`), a quarter of the size, played from any offset; the game addresses a stand-in range it never reads. The police radio plays its words on an 8-bit handle, each byte of the 16-bit data a sample: rebuilt from the decoded samples, and no read goes past the bank |
+| Sound banks (the level's 6 MB, the pause menu's) | 16-bit | IMA ADPCM in 64-sample blocks that decode alone (`miles.cpp`), a quarter of the size, played from any offset; the game addresses a stand-in range it never reads. The police radio's words are 8-bit sounds in the 16-bit bank (entries 69 to about 136, 5500 Hz, many at odd offsets), played on an 8-bit handle: that run, found from the odd entries and their rate, is kept as it is (about 155 KB); no read goes past the bank |
 | Tiles | 64x64 | 32x32, every other texel (`gtx_0x106C::load_tiles`, `gPortTileShift`); the PSP shows a tile at about 36 pixels |
 | Sprite textures | registered for every sprite in every remap (about 90,000, 7 MB) | registered when first drawn (`TextureCache.cpp`) |
-| Texture budget | 12 MB | 1.4 MB, the least recently used evicted, in a 1.6 MB block of its own taken at start-up (`TexArena`): textures freed and allocated in the heap cut it into pieces until, after a few minutes, the minimap's rebuild found no room and crashed. A texture loaded once (the minimap's) goes to the heap when the block is full. Steady at 13.9 MB of heap over six minutes of teleports and explosions |
-| Minimap rebuild | its own buffers each time | in the renderer's conversion buffer (`GuRenderer::Scratch`), converted in place |
+| Texture budget | 12 MB | 2 MB, the least recently used evicted, in a 2.25 MB block of its own taken at start-up (`TexArena`): textures freed and allocated in the heap cut it into pieces until, after a few minutes, the minimap's rebuild found no room and crashed. A texture loaded once (the minimap's) goes to the heap when the block is full. Steady at 14.5 MB of heap over six minutes of teleports and explosions, no upload failed |
+| Minimap rebuild (both modes: the ground read once a city, a territory crossed redraws only borders and tint) | its own buffers each time | in the renderer's conversion buffer (`GuRenderer::Scratch`), converted in place |
 | GE display list | 1 MB | 256 KB (a busy street takes under 40 KB) |
 | CPU surface (1 MB) | kept | allocated while the game draws on it, freed after 3 s unused |
 | Pause menu | the frontend's style and fonts, loaded with the city | the city's fonts |

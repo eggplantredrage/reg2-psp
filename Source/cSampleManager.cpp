@@ -11,6 +11,7 @@ void port_SoundDataLoaded(const void* p, size_t len);
 void* port_AllocSoundBank(size_t size);
 void port_FreeSoundBank(void* p);
 size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size);
+void port_SoundBankRaw8(void* pBank, unsigned start, unsigned end);
 #endif
 
 struct voc_name
@@ -1165,6 +1166,40 @@ bool cSampleManager::LoadWavSdtData(const char_type* pRawOrSdtName)
     port_StopSamplesIn(mpAudioBuffer1, 6100000);
 #endif
 #if defined(GTA2_PORT_SDL)
+    {
+        // The police radio's words are 8-bit sounds in the 16-bit bank, at 5500 Hz, some at odd offsets: the
+        // run of entries at the rate of the odd ones, which the 32 MB mode keeps uncompressed.
+        SdtEntry entries[320];
+        memset(entries, 0, sizeof(entries));
+        if (FILE* hSdt = fopen(sdtName, "rb"))
+        {
+            fread(entries, sizeof(SdtEntry), 320u, hSdt);
+            fclose(hSdt);
+        }
+        s32 first = -1, last = -1;
+        for (s32 i = 0; i < 320; i++)
+        {
+            if (entries[i].mSampleLength > 0 && ((entries[i].mOffset | entries[i].mSampleLength) & 1))
+            {
+                first = first < 0 ? i : first;
+                last = i;
+            }
+        }
+        if (first >= 0)
+        {
+            const s32 rate = entries[first].mPlayBackRate;
+            while (first > 0 && entries[first - 1].mPlayBackRate == rate && entries[first - 1].mSampleLength > 0)
+            {
+                first--;
+            }
+            while (last < 319 && entries[last + 1].mPlayBackRate == rate && entries[last + 1].mSampleLength > 0)
+            {
+                last++;
+            }
+            port_SoundBankRaw8(mpAudioBuffer1, (unsigned)entries[first].mOffset,
+                               (unsigned)(entries[last].mOffset + entries[last].mSampleLength));
+        }
+    }
     port_ReadSoundBank(mpAudioBuffer1, hRawFile, rawFileSize);
 #else
     fread(mpAudioBuffer1, 1u, rawFileSize, hRawFile);

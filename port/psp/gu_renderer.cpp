@@ -645,13 +645,13 @@ bool GuRenderer::Init(Loader, const char** ppError)
         return false;
     }
     Impl* p = new Impl;
-    // The 32 MB memory mode's textures are a third the size (half-size tiles), and the heap is small: 1.4 MB of
+    // The 32 MB memory mode's textures are a third the size (half-size tiles), and the heap is small: 2 MB of
     // them, in a block of their own with room for the ones never evicted (the minimap's). Its conversion scratch
     // is kept from the start too, at the largest size uploaded (a frontend picture, 512x256).
     if (port_LowMemory())
     {
-        p->mBudget = (size_t)1400 * 1024;
-        if (!p->mArena.Init((size_t)1664 * 1024))
+        p->mBudget = (size_t)2048 * 1024;
+        if (!p->mArena.Init((size_t)2304 * 1024))
         {
             delete p;
             if (ppError)

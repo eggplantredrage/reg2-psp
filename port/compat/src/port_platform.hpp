@@ -151,6 +151,8 @@ void port_SoundDataLoaded(const void* p, size_t len);
 void* port_AllocSoundBank(size_t size);
 void port_FreeSoundBank(void* p);
 size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size);
+// Before port_ReadSoundBank: the byte range of the bank's 8-bit sounds (the police radio's), kept uncompressed.
+void port_SoundBankRaw8(void* pBank, unsigned start, unsigned end);
 
 // MEMORY MODE (settings.cpp): true for the 32 MB mode, the PSP-1000's, chosen at start-up for the whole run.
 bool port_LowMemory();

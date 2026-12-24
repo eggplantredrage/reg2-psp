@@ -549,6 +549,10 @@ struct AdpcmBank
     size_t mSize = 0;
     std::vector<u8> mAdpcm;
     u32 mSamples = 0;
+    // The police radio's words, 8-bit sounds among the 16-bit ones (some at odd offsets): kept as they are.
+    u32 mRawStart = 0;
+    u32 mRawEnd = 0;
+    std::vector<u8> mRaw;
 };
 const int kAdpcmBanks = 4;
 AdpcmBank sBanks[kAdpcmBanks];
@@ -1260,13 +1264,28 @@ void port_FreeSoundBank(void* p)
         {
             port_StopSamplesIn(p, b.mSize);
             std::vector<u8>().swap(b.mAdpcm);
+            std::vector<u8>().swap(b.mRaw);
             b.mSamples = 0;
+            b.mRawStart = b.mRawEnd = 0;
             b.mBase = NULL;
             b.mSize = 0;
             return;
         }
     }
     AIL_mem_free_lock(p);
+}
+
+void port_SoundBankRaw8(void* pBank, unsigned start, unsigned end)
+{
+    LOCK;
+    for (AdpcmBank& b : sBanks)
+    {
+        if (b.mBase && pBank == b.mBase)
+        {
+            b.mRawStart = start;
+            b.mRawEnd = end > start ? end : start;
+        }
+    }
 }
 
 size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size)
@@ -1284,6 +1303,9 @@ size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size)
     // Read and converted in pieces: the 16-bit bank never sits in memory whole.
     std::vector<u8>().swap(pAdpcm->mAdpcm);
     const u32 samples = (u32)(SDL_min(size, pAdpcm->mSize) / 2);
+    pAdpcm->mRawEnd = SDL_min(pAdpcm->mRawEnd, samples * 2);
+    pAdpcm->mRawStart = SDL_min(pAdpcm->mRawStart, pAdpcm->mRawEnd);
+    std::vector<u8>(pAdpcm->mRawEnd - pAdpcm->mRawStart).swap(pAdpcm->mRaw);
     pAdpcm->mAdpcm.resize(((size_t)samples + kAdpcmBlock - 1) / kAdpcmBlock * kAdpcmBlockBytes);
     ImaState st;
     s16 chunk[kAdpcmBlock * 64];
@@ -1295,6 +1317,16 @@ size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size)
         for (size_t i = got; i < want; i++)
         {
             chunk[i] = 0;
+        }
+        if (pAdpcm->mRawEnd > pAdpcm->mRawStart)
+        {
+            // The 8-bit range's bytes, as read.
+            const size_t from = done * 2, to = from + got * 2;
+            const size_t a = SDL_max(from, (size_t)pAdpcm->mRawStart), b = SDL_min(to, (size_t)pAdpcm->mRawEnd);
+            if (a < b)
+            {
+                memcpy(&pAdpcm->mRaw[a - pAdpcm->mRawStart], (const u8*)chunk + (a - from), b - a);
+            }
         }
         for (size_t i = 0; i < want; i++)
         {
@@ -1319,6 +1351,8 @@ size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size)
         }
     }
     pAdpcm->mSamples = samples;
+    fprintf(stderr, "sound: bank of %u bytes as %u of ADPCM, its 8-bit sounds (%u to %u) as they are\n", (unsigned)(samples * 2),
+            (unsigned)pAdpcm->mAdpcm.size(), (unsigned)pAdpcm->mRawStart, (unsigned)pAdpcm->mRawEnd);
     return done * 2;
 }
 
@@ -1338,12 +1372,16 @@ void port_StopSamplesIn(const void* p, size_t len)
     }
     if (const AdpcmBank* pBank = BankAt(p))
     {
-        if (pBank->mAdpcm.empty())
+        // Its blocks and its kept 8-bit range.
+        for (int k = 0; k < 2; k++)
         {
-            return;
+            const std::vector<u8>& v = k ? pBank->mRaw : pBank->mAdpcm;
+            if (!v.empty())
+            {
+                port_StopSamplesIn(v.data(), v.size());
+            }
         }
-        p = pBank->mAdpcm.data();
-        len = pBank->mAdpcm.size();
+        return;
     }
     for (Sample* s : sDriver->mSamples)
     {
@@ -1549,6 +1587,14 @@ DXDEC void AILCALL AIL_set_sample_address(HSAMPLE h, void FAR* start, U32 len)
     StopSample(S(h));
     const u8* p = static_cast<const u8*>(start);
     const AdpcmBank* pBank = BankAt(p);
+    const u32 atByte = pBank ? (u32)(size_t)(p - pBank->mBase) : 0;
+    if (pBank && atByte >= pBank->mRawStart && atByte < pBank->mRawEnd && !pBank->mRaw.empty())
+    {
+        // The radio's 8-bit words: played from the bytes kept as they were.
+        p = pBank->mRaw.data() + (atByte - pBank->mRawStart);
+        len = (U32)SDL_min((size_t)len, (size_t)(pBank->mRawEnd - atByte));
+        pBank = NULL;
+    }
     S(h)->mAdpcm = pBank != NULL;
     if (pBank)
     {
