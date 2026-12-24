@@ -44,6 +44,10 @@ struct Sample
     u32 mLen = 0;
     S32 mFormat = DIG_F_MONO_16;
     bool mSigned8 = false;
+    // In the 32 MB memory mode's banks: mono 16-bit frames as IMA ADPCM, mData that bank's blocks.
+    bool mAdpcm = false;
+    u32 mAdpcmFirst = 0;  // the first frame's sample in the bank
+    u32 mAdpcmBlocks = 0; // the bank's
     S32 mRate = 22050;
     S32 mVolume = 127;
     S32 mPan = 64;
@@ -421,6 +425,127 @@ float SampleValue(const u8* pData, u32 idx, u8 flip8)
     return (s8)(pData[idx] ^ flip8) / 128.0f;
 }
 
+// IMA ADPCM in blocks of 64 samples, 36 bytes each: the decoder's state before the block's first sample
+// (predicted value, step index) then 64 four-bit codes, low nibble first. A block decodes alone, so a sound
+// plays from any sample, as the game's offsets need; the encoder runs on through the whole bank.
+const u32 kAdpcmBlock = 64;
+const u32 kAdpcmBlockBytes = 4 + kAdpcmBlock / 2;
+const s16 kBankStep[89] = {7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66, 73, 80, 88, 97,
+                          107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598, 658, 724,
+                          796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660, 4026,
+                          4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500,
+                          20350, 22385, 24623, 27086, 29794, 32767};
+const s8 kBankIndex[16] = {-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8};
+
+struct ImaState
+{
+    s32 mPred = 0;
+    s32 mIndex = 0;
+
+    s16 Decode(u32 code)
+    {
+        const s32 step = kBankStep[mIndex];
+        s32 diff = step >> 3;
+        diff += (code & 4) ? step : 0;
+        diff += (code & 2) ? step >> 1 : 0;
+        diff += (code & 1) ? step >> 2 : 0;
+        mPred += (code & 8) ? -diff : diff;
+        mPred = mPred > 32767 ? 32767 : (mPred < -32768 ? -32768 : mPred);
+        mIndex += kBankIndex[code];
+        mIndex = mIndex < 0 ? 0 : (mIndex > 88 ? 88 : mIndex);
+        return (s16)mPred;
+    }
+
+    u32 Encode(s16 sample)
+    {
+        const s32 step = kBankStep[mIndex];
+        s32 diff = sample - mPred;
+        u32 code = 0;
+        if (diff < 0)
+        {
+            code = 8;
+            diff = -diff;
+        }
+        s32 t = step;
+        for (u32 bit = 4; bit; bit >>= 1, t >>= 1)
+        {
+            if (diff >= t)
+            {
+                code |= bit;
+                diff -= t;
+            }
+        }
+        Decode(code);
+        return code;
+    }
+};
+
+void DecodeAdpcmBlock(const u8* pBlock, s16* pOut)
+{
+    ImaState st;
+    st.mPred = (s16)(pBlock[0] | (pBlock[1] << 8));
+    st.mIndex = pBlock[2] > 88 ? 88 : pBlock[2];
+    for (u32 i = 0; i < kAdpcmBlock; i++)
+    {
+        const u8 b = pBlock[4 + i / 2];
+        pOut[i] = st.Decode((i & 1) ? b >> 4 : b & 0x0F);
+    }
+}
+
+// A sound's samples as the mixer reads them, two blocks decoded at a time (a frame and the next one).
+struct AdpcmCursor
+{
+    const u8* mBank;
+    u32 mFirst;  // the sound's first sample in the bank
+    u32 mBlocks; // in the bank
+    u32 mBlock = ~0u;
+    s16 mPcm[kAdpcmBlock * 2];
+
+    float Value(u32 idx)
+    {
+        const u32 at = mFirst + idx;
+        const u32 block = at / kAdpcmBlock;
+        if (block != mBlock && block != mBlock + 1)
+        {
+            mBlock = block;
+            DecodeAdpcmBlock(mBank + (size_t)block * kAdpcmBlockBytes, mPcm);
+            if (block + 1 < mBlocks)
+            {
+                DecodeAdpcmBlock(mBank + (size_t)(block + 1) * kAdpcmBlockBytes, mPcm + kAdpcmBlock);
+            }
+        }
+        if (block >= mBlocks)
+        {
+            return 0.0f;
+        }
+        return mPcm[at - mBlock * kAdpcmBlock] / 32768.0f;
+    }
+};
+
+// A bank: its stand-in range, as the game addresses it, and its samples as ADPCM blocks, a quarter of the
+// 16-bit bytes. The level's and the pause menu's (pause_menu.cpp).
+struct AdpcmBank
+{
+    u8* mBase = NULL;
+    size_t mSize = 0;
+    std::vector<u8> mAdpcm;
+    u32 mSamples = 0;
+};
+const int kAdpcmBanks = 4;
+AdpcmBank sBanks[kAdpcmBanks];
+
+AdpcmBank* BankAt(const void* p)
+{
+    for (AdpcmBank& b : sBanks)
+    {
+        if (b.mBase && p >= b.mBase && p < b.mBase + b.mSize)
+        {
+            return &b;
+        }
+    }
+    return NULL;
+}
+
 u32 SampleFrames(const Sample* s)
 {
     const int frameBytes = ((s->mFormat & DIG_F_STEREO_MASK) ? 2 : 1) * ((s->mFormat & DIG_F_16BITS_MASK) ? 2 : 1);
@@ -442,7 +567,7 @@ inline float FixedFrac(FixedPos pos)
     return (float)(s32)((u32)pos >> 8) * (1.0f / 16777216.0f);
 }
 
-template <bool kStereo, bool k16, bool kSteady>
+template <bool kStereo, bool k16, bool kSteady, bool kAdpcm = false>
 void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, float left, float right)
 {
     const FixedPos step = (FixedPos)((double)s->mRate / kOutRate * kFixedOne);
@@ -450,6 +575,7 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
     const FixedPos fixedEnd = (FixedPos)loopEnd << 32;
     const u8* pData = s->mData;
     const u8 flip8 = s->mSigned8 ? 0 : 0x80;
+    AdpcmCursor cursor = {pData, s->mAdpcmFirst, s->mAdpcmBlocks};
     FixedPos pos = (FixedPos)(s->mPos * kFixedOne);
     float gainL = s->mGain[0];
     float gainR = s->mGain[1];
@@ -497,7 +623,8 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
         }
         else
         {
-            l = r = SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
+            l = r = kAdpcm ? cursor.Value(f) * (1 - t) + cursor.Value(f2) * t
+                           : SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
         }
         out[i * 2] += l * gainL * fade;
         out[i * 2 + 1] += r * gainR * fade;
@@ -509,12 +636,13 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
     s->mFade = fadeLeft;
 }
 #else
-template <bool kStereo, bool k16, bool kSteady>
+template <bool kStereo, bool k16, bool kSteady, bool kAdpcm = false>
 void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, float left, float right)
 {
     const double step = (double)s->mRate / kOutRate;
     const u8* pData = s->mData;
     const u8 flip8 = s->mSigned8 ? 0 : 0x80;
+    AdpcmCursor cursor = {pData, s->mAdpcmFirst, s->mAdpcmBlocks};
     double pos = s->mPos;
     float gainL = s->mGain[0];
     float gainR = s->mGain[1];
@@ -563,7 +691,8 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
         }
         else
         {
-            l = r = SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
+            l = r = kAdpcm ? cursor.Value(f) * (1 - t) + cursor.Value(f2) * t
+                           : SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
         }
         out[i * 2] += l * gainL * fade;
         out[i * 2 + 1] += r * gainR * fade;
@@ -602,6 +731,12 @@ void MixSample(Sample* s, float* out, int frames)
     {
         mix = stereo ? (b16 ? MixSampleAs<true, true, false> : MixSampleAs<true, false, false>)
                      : (b16 ? MixSampleAs<false, true, false> : MixSampleAs<false, false, false>);
+    }
+    if (s->mAdpcm)
+    {
+        // The bank's sounds are mono 16-bit.
+        mix = (s->mFade < 0 && s->mGain[0] == left && s->mGain[1] == right) ? MixSampleAs<false, true, true, true>
+                                                                            : MixSampleAs<false, true, false, true>;
     }
     mix(s, out, frames, loopStart, loopEnd, left, right);
 }
@@ -979,7 +1114,21 @@ void StopSample(Sample* s)
         const u32 frameBytes = s->mLen / SampleFrames(s);
         const u32 frames = SDL_min((u32)(kRampFrames * (double)s->mRate / kOutRate) + 2, SampleFrames(s) - first);
         Sample* pCopy = new Sample(*s);
-        pCopy->mOwned.assign(s->mData + first * frameBytes, s->mData + (first + frames) * frameBytes);
+        if (s->mAdpcm)
+        {
+            AdpcmCursor cursor = {s->mData, s->mAdpcmFirst, s->mAdpcmBlocks};
+            pCopy->mOwned.resize(frames * 2);
+            for (u32 i = 0; i < frames; i++)
+            {
+                const s16 v = (s16)(cursor.Value(first + i) * 32768.0f);
+                memcpy(&pCopy->mOwned[i * 2], &v, 2);
+            }
+            pCopy->mAdpcm = false;
+        }
+        else
+        {
+            pCopy->mOwned.assign(s->mData + first * frameBytes, s->mData + (first + frames) * frameBytes);
+        }
         pCopy->mData = pCopy->mOwned.data();
         pCopy->mLen = frames * frameBytes;
         pCopy->mPos -= first;
@@ -1045,6 +1194,103 @@ DXDEC void AILCALL AIL_mem_free_lock(void FAR* ptr)
 #endif
 }
 
+// The 32 MB mode keeps no 16-bit bank: the game gets an address range it never reads or writes itself (its
+// sample pointers into it are turned into the mu-law copy's in AIL_set_sample_address).
+void* port_AllocSoundBank(size_t size)
+{
+    if (!port_LowMemory())
+    {
+        return AIL_mem_alloc_lock((U32)size);
+    }
+    LOCK;
+    for (int i = 0; i < kAdpcmBanks; i++)
+    {
+        if (!sBanks[i].mBase)
+        {
+            // Addresses nothing is ever at, 16 MB apart: only compared, never read.
+            sBanks[i].mBase = reinterpret_cast<u8*>((uintptr_t)0x40000000u + (uintptr_t)i * 0x01000000u);
+            sBanks[i].mSize = size;
+            return sBanks[i].mBase;
+        }
+    }
+    return NULL;
+}
+
+void port_FreeSoundBank(void* p)
+{
+    if (!p)
+    {
+        return;
+    }
+    LOCK;
+    for (AdpcmBank& b : sBanks)
+    {
+        if (b.mBase && p == b.mBase)
+        {
+            port_StopSamplesIn(p, b.mSize);
+            std::vector<u8>().swap(b.mAdpcm);
+            b.mSamples = 0;
+            b.mBase = NULL;
+            b.mSize = 0;
+            return;
+        }
+    }
+    AIL_mem_free_lock(p);
+}
+
+size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size)
+{
+    AdpcmBank* pAdpcm = NULL;
+    for (AdpcmBank& b : sBanks)
+    {
+        pAdpcm = b.mBase && pBank == b.mBase ? &b : pAdpcm;
+    }
+    if (!pAdpcm)
+    {
+        return fread(pBank, 1, size, pFile);
+    }
+    LOCK;
+    // Read and converted in pieces: the 16-bit bank never sits in memory whole.
+    std::vector<u8>().swap(pAdpcm->mAdpcm);
+    const u32 samples = (u32)(SDL_min(size, pAdpcm->mSize) / 2);
+    pAdpcm->mAdpcm.resize(((size_t)samples + kAdpcmBlock - 1) / kAdpcmBlock * kAdpcmBlockBytes);
+    ImaState st;
+    s16 chunk[kAdpcmBlock * 64];
+    size_t done = 0;
+    while (done < samples)
+    {
+        const size_t want = SDL_min((size_t)(kAdpcmBlock * 64), samples - done);
+        const size_t got = fread(chunk, 2, want, pFile);
+        for (size_t i = got; i < want; i++)
+        {
+            chunk[i] = 0;
+        }
+        for (size_t i = 0; i < want; i++)
+        {
+            const size_t at = done + i;
+            u8* pBlock = &pAdpcm->mAdpcm[at / kAdpcmBlock * kAdpcmBlockBytes];
+            const u32 k = at % kAdpcmBlock;
+            if (k == 0)
+            {
+                pBlock[0] = (u8)(st.mPred & 0xFF);
+                pBlock[1] = (u8)((st.mPred >> 8) & 0xFF);
+                pBlock[2] = (u8)st.mIndex;
+                pBlock[3] = 0;
+                memset(pBlock + 4, 0, kAdpcmBlock / 2);
+            }
+            const u32 code = st.Encode((s16)SDL_Swap16LE((Uint16)chunk[i]));
+            pBlock[4 + k / 2] |= (u8)((k & 1) ? code << 4 : code);
+        }
+        done += got;
+        if (got < want)
+        {
+            break;
+        }
+    }
+    pAdpcm->mSamples = samples;
+    return done * 2;
+}
+
 void port_SoundDataLoaded(const void* p, size_t len)
 {
 #ifdef __3DS__
@@ -1058,6 +1304,15 @@ void port_StopSamplesIn(const void* p, size_t len)
     if (!sDriver)
     {
         return;
+    }
+    if (const AdpcmBank* pBank = BankAt(p))
+    {
+        if (pBank->mAdpcm.empty())
+        {
+            return;
+        }
+        p = pBank->mAdpcm.data();
+        len = pBank->mAdpcm.size();
     }
     for (Sample* s : sDriver->mSamples)
     {
@@ -1261,7 +1516,19 @@ DXDEC void AILCALL AIL_set_sample_address(HSAMPLE h, void FAR* start, U32 len)
 {
     LOCK;
     StopSample(S(h));
-    S(h)->mData = static_cast<const u8*>(start);
+    const u8* p = static_cast<const u8*>(start);
+    const AdpcmBank* pBank = BankAt(p);
+    S(h)->mAdpcm = pBank != NULL;
+    if (pBank)
+    {
+        // Byte offsets of 16-bit data in the game's terms: mData is the bank's blocks, mAdpcmFirst the sample.
+        const u32 at = (u32)((size_t)(p - pBank->mBase) / 2);
+        p = at < pBank->mSamples ? pBank->mAdpcm.data() : NULL;
+        len = p ? (U32)SDL_min((size_t)len, (size_t)(pBank->mSamples - at) * 2) : 0;
+        S(h)->mAdpcmFirst = at;
+        S(h)->mAdpcmBlocks = (u32)(pBank->mAdpcm.size() / kAdpcmBlockBytes);
+    }
+    S(h)->mData = p;
     S(h)->mLen = len;
     S(h)->mPos = 0;
 }

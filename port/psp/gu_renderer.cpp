@@ -19,13 +19,19 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool port_LowMemory();
+void port_AllocDump();
+
 namespace
 {
 const s32 kMaxTexSize = 512; // the GE's limit
 const s32 kMinTexSize = 8;   // swizzling works on 16-byte by 8-row blocks
 const s32 kMaxBatchVerts = 4096;
-// Leaves room in the 1 MB list for the commands between the batches.
-const size_t kMaxFrameVertexBytes = 768 * 1024;
+// Leaves a quarter of the list (GuContext::ListBytes) for the commands between the batches.
+size_t MaxFrameVertexBytes()
+{
+    return GuContext::ListBytes() / 4 * 3;
+}
 // The CPU surface as 5551, 1024 texels a row (the widest the game draws, 846, fits), drawn in 256-wide strips.
 const s32 kSurfaceStride = 1024;
 const s32 kSurfaceRows = 512;
@@ -150,6 +156,7 @@ struct GuRenderer::Impl
     u32 mBatchState = 0;
     ScreenRect mBatchScissor = {0, 0, 0, 0};
     size_t mFrameVertexBytes = 0;
+    size_t mPeakVertexBytes = 0;
     bool mWarnedList = false;
 
     bool mStateValid = false;
@@ -172,6 +179,28 @@ struct GuRenderer::Impl
     std::vector<u32> mHalf;    // a texture above 512 texels, halved
 
     u16* mSurface = 0;
+    u32 mSurfaceUsed = 0; // the frame it was last drawn from
+
+    bool AllocSurface()
+    {
+        mSurface = (u16*)memalign(64, (size_t)kSurfaceStride * kSurfaceRows * 2);
+        if (!mSurface)
+        {
+            return false;
+        }
+        for (s32 i = 0; i < kMaxStrips; i++)
+        {
+            RTexture& t = mStrips[i];
+            memset(&t, 0, sizeof(t));
+            t.mData = mSurface + i * kStripW;
+            t.mTw = kStripW;
+            t.mTh = kSurfaceRows;
+            t.mBufW = kSurfaceStride;
+            t.mFormat = GU_PSM_5551;
+            t.mStatic = true;
+        }
+        return true;
+    }
     RTexture mStrips[kMaxStrips];
 
     void BeginFrame();
@@ -412,7 +441,7 @@ void GuRenderer::Impl::Flush()
         return;
     }
     const size_t bytes = (size_t)mBatchCount * sizeof(GuVertex);
-    if (mFrameVertexBytes + bytes > kMaxFrameVertexBytes)
+    if (mFrameVertexBytes + bytes > MaxFrameVertexBytes())
     {
         if (!mWarnedList)
         {
@@ -518,13 +547,16 @@ bool GuRenderer::Init(Loader, const char** ppError)
         return false;
     }
     Impl* p = new Impl;
+    // The 32 MB memory mode's textures are a third the size (half-size tiles), and the heap is small.
+    p->mBudget = port_LowMemory() ? (size_t)1 << 20 : p->mBudget;
     if (const char* mb = getenv("GTA2_PSP_TEXMB"))
     {
         const int v = atoi(mb);
         p->mBudget = v > 0 ? (size_t)v << 20 : p->mBudget;
     }
-    p->mSurface = (u16*)memalign(64, (size_t)kSurfaceStride * kSurfaceRows * 2);
-    if (!p->mSurface)
+    // The 32 MB memory mode takes the CPU surface's megabyte when the game draws on it (the frontend, messages)
+    // and gives it back once it has gone unused for a few seconds (FinishFrame).
+    if (!port_LowMemory() && !p->AllocSurface())
     {
         delete p;
         if (ppError)
@@ -532,17 +564,6 @@ bool GuRenderer::Init(Loader, const char** ppError)
             *ppError = "no memory for the CPU surface";
         }
         return false;
-    }
-    for (s32 i = 0; i < kMaxStrips; i++)
-    {
-        RTexture& t = p->mStrips[i];
-        memset(&t, 0, sizeof(t));
-        t.mData = p->mSurface + i * kStripW;
-        t.mTw = kStripW;
-        t.mTh = kSurfaceRows;
-        t.mBufW = kSurfaceStride;
-        t.mFormat = GU_PSM_5551;
-        t.mStatic = true;
     }
     mImpl = p;
     p->UpdateProjection(mLogicalW, mLogicalH);
@@ -641,6 +662,11 @@ void GuRenderer::CompositeSurface(const u16* pPixels, s32 pitchBytes, s32 width,
     {
         return;
     }
+    if (!p->mSurface && !p->AllocSurface())
+    {
+        return;
+    }
+    p->mSurfaceUsed = p->mFrame;
     p->BeginFrame();
     p->Flush();
     mUploads++;
@@ -791,6 +817,7 @@ void GuRenderer::Present(s32, s32)
     }
     p->Flush();
     GuContext::Trace("psp: frame %u: finish (%u vertex bytes)", (unsigned)p->mFrame, (unsigned)p->mFrameVertexBytes);
+    p->mPeakVertexBytes = p->mFrameVertexBytes > p->mPeakVertexBytes ? p->mFrameVertexBytes : p->mPeakVertexBytes;
     sceGuFinish();
     sceGuSync(GU_SYNC_FINISH, GU_SYNC_WHAT_DONE);
     GuContext::Trace("psp: frame %u: GE done", (unsigned)p->mFrame);
@@ -800,6 +827,12 @@ void GuRenderer::Present(s32, s32)
         free(p->mPendingFree[i]);
     }
     p->mPendingFree.clear();
+    if (p->mSurface && port_LowMemory() && p->mFrame - p->mSurfaceUsed > 180)
+    {
+        // The GE is done with this frame (sceGuSync above).
+        free(p->mSurface);
+        p->mSurface = 0;
+    }
     GuContext::Swap();
     GuContext::Trace("psp: frame %u: shown", (unsigned)p->mFrame);
     GuContext::FrameShown();
@@ -812,9 +845,10 @@ void GuRenderer::Present(s32, s32)
         p->mPeakHeap = (size_t)mi.uordblks > p->mPeakHeap ? (size_t)mi.uordblks : p->mPeakHeap;
         const f32 kMB = 1.0f / (1024 * 1024);
         fprintf(stderr, "psp: heap %.1f MB in use of %.1f MB taken, max %.1f MB; textures %.1f MB (%u evicted, %u failed); "
-                "system free %.1f MB\n",
+                "system free %.1f MB; list peak %u KB\n",
                 mi.uordblks * kMB, mi.arena * kMB, p->mPeakHeap * kMB, p->mTexBytes * kMB, (unsigned)p->mEvictions,
-                (unsigned)p->mAllocFails, sceKernelTotalFreeMemSize() * kMB);
+                (unsigned)p->mAllocFails, sceKernelTotalFreeMemSize() * kMB, (unsigned)(p->mPeakVertexBytes / 1024));
+        port_AllocDump();
     }
     p->mFrame++;
 }
@@ -908,6 +942,12 @@ void GuRenderer::UploadTexture(RTexture* pTex, s32 width, s32 height, const u32*
     }
     Swizzle((u8*)pData, (const u8*)pLinear, (u32)tw * 2, (u32)th);
     sceKernelDcacheWritebackRange(pData, bytes);
+    if (port_LowMemory() && p->mConvert.size() > 16384)
+    {
+        // The 32 MB memory mode keeps no scratch of a frontend picture's size around.
+        std::vector<u32>().swap(p->mConvert);
+        std::vector<u32>().swap(p->mHalf);
+    }
 
     pTex->mData = pData;
     pTex->mTw = tw;

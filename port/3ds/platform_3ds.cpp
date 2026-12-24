@@ -360,3 +360,8 @@ int MenuBackButton()
     return 0;
 }
 } // namespace PortPlatform
+
+int port_HardwareMemoryMb()
+{
+    return 0;
+}

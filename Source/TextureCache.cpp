@@ -31,9 +31,36 @@ void RemapTextureSet::Alloc(s16 sprite_count, s16 remaps_per_sprite, s32 sprite_
     }
 }
 
+#if defined(GTA2_PORT)
+bool port_LowMemory();
+
+// The 32 MB memory mode registers a sprite's texture when it is first asked for: registered up front, every
+// sprite in every remap takes some 90,000 textures and 7 MB.
+static STexture* PortSpriteTexture(u32 i)
+{
+    sprite_index* pSpriteIndex = gGtx_0x106C->get_sprite_index(i);
+    const u16 true_pal = gGtx_0x106C->GetTruePalette(palette_types_enum::sprites_2, i);
+    return pgbh_RegisterTexture(pSpriteIndex->mWidth, pSpriteIndex->mHeight, pSpriteIndex->mpData, gGtx_0x106C->get_phys_pal(true_pal), 0);
+}
+
+static STexture* PortRemappedTexture(s32 spriteType, s32 palType, u32 pal_idx, u32 texture_idx)
+{
+    const u16 sprite_idx = gGtx_0x106C->GetSpriteTrueIndex(spriteType, pal_idx);
+    sprite_index* pSpriteIndex = gGtx_0x106C->get_sprite_index(sprite_idx);
+    const u16 physPal = gGtx_0x106C->get_phys_pal(gGtx_0x106C->GetTruePalette(palType, texture_idx));
+    return pgbh_RegisterTexture(pSpriteIndex->mWidth, pSpriteIndex->mHeight, pSpriteIndex->mpData, physPal, 1);
+}
+#endif
+
 MATCH_FUNC(0x5B8F00)
 void RemapTextureSet::LoadTextures()
 {
+#if defined(GTA2_PORT)
+    if (port_LowMemory())
+    {
+        return;
+    }
+#endif
     if (mbDoFree)
     {
         u32 i = 0;
@@ -57,6 +84,12 @@ void RemapTextureSet::LoadRemappedTextures()
 {
     LOCAL_STATIC(u32, sRemappedSpriteCounter, 0x704ED0);
     LOCAL_STATIC(u32, sRemappedTextureCounter, 0x704F28);
+#if defined(GTA2_PORT)
+    if (port_LowMemory())
+    {
+        return;
+    }
+#endif
     if (mbDoFree)
     {
         const u32 palTotal = mTextureCount / mRemapsPerSprite;
@@ -98,13 +131,31 @@ RemapTextureSet::~RemapTextureSet()
 MATCH_FUNC(0x5B90A0)
 STexture* RemapTextureSet::get_texture(s32 sprite_type, s16 sprite_idx) const
 {
+#if defined(GTA2_PORT)
+    const u16 idx = gGtx_0x106C->GetSpriteTrueIndex(sprite_type, sprite_idx);
+    if (!mpTextures[idx] && mbDoFree && port_LowMemory() && idx < mTextureCount)
+    {
+        mpTextures[idx] = PortSpriteTexture(idx);
+    }
+    return mpTextures[idx];
+#else
     return mpTextures[gGtx_0x106C->GetSpriteTrueIndex(sprite_type, sprite_idx)];
+#endif
 }
 
 MATCH_FUNC(0x5B90D0)
 STexture* RemapTextureSet::GetRemappedTexture(s16 sprite_idx, s16 remap) const
 {
+#if defined(GTA2_PORT)
+    const u16 idx = static_cast<u16>(remap + (sprite_idx * mRemapsPerSprite));
+    if (!mpTextures[idx] && mbDoFree && port_LowMemory() && idx < mTextureCount && mRemapsPerSprite)
+    {
+        mpTextures[idx] = PortRemappedTexture(mSpriteType, mPalType, idx / mRemapsPerSprite, idx % mRemapsPerSprite);
+    }
+    return mpTextures[idx];
+#else
     return mpTextures[static_cast<u16>(remap + (sprite_idx * mRemapsPerSprite))];
+#endif
 }
 
 MATCH_FUNC(0x5B90F0)

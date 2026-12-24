@@ -47,18 +47,20 @@ const TileInfo& Tile(std::vector<TileInfo>& tiles, u16 tile)
     const u8* pTexels = gGtx_0x106C->get_tile(tile);
     const u32* pPal = reinterpret_cast<const u32*>(gGtx_0x106C->GetPalData(gGtx_0x106C->get_phys_pal(tile)));
     u32 r = 0, g = 0, b = 0, n = 0;
-    for (s32 y = 0; y < 64; y++)
+    // At half size in the 32 MB memory mode (gPortTileShift): every texel counted four times.
+    const s32 size = 64 >> gPortTileShift, stride = 256 >> gPortTileShift, weight = 1 << (2 * gPortTileShift);
+    for (s32 y = 0; y < size; y++)
     {
-        for (s32 x = 0; x < 64; x++)
+        for (s32 x = 0; x < size; x++)
         {
-            const u8 index = pTexels[y * 256 + x];
+            const u8 index = pTexels[y * stride + x];
             if (index)
             {
                 const u32 c = pPal[index * 64];
-                r += (c >> 16) & 0xFF;
-                g += (c >> 8) & 0xFF;
-                b += c & 0xFF;
-                n++;
+                r += ((c >> 16) & 0xFF) * weight;
+                g += ((c >> 8) & 0xFF) * weight;
+                b += (c & 0xFF) * weight;
+                n += weight;
             }
         }
     }

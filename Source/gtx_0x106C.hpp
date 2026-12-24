@@ -207,6 +207,12 @@ enum
 };
 } // namespace tile_spec
 
+#if defined(GTA2_PORT)
+// 1 when the style's tiles are kept at half size (port_LowMemory): a tile is 64 >> it texels a side, and its
+// page rows 256 >> it bytes apart.
+extern u8 gPortTileShift;
+#endif
+
 class gtx_0x106C
 {
   public:
@@ -273,7 +279,13 @@ class gtx_0x106C
     // 9.6f 0x4C2EB0
     u8* get_tile(u16 tile_num) const
     {
+#if defined(GTA2_PORT)
+        // The 32 MB memory mode keeps the tiles at half size, 32x32 in rows of 128 (gPortTileShift 1).
+        const u32 size = 64u >> gPortTileShift;
+        return &mTiles[(((tile_num & ~3) * size) + (tile_num & 3)) * size];
+#else
         return &mTiles[(((tile_num & ~3) * 64) + (tile_num & 3)) * 64];
+#endif
     }
 
     // 9.6f 0x420220

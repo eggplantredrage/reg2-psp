@@ -6,7 +6,7 @@ namespace PortPlatform
 {
 bool Has(Feature feature)
 {
-    return feature != kConsoleControls && feature != kFpsOverlay;
+    return feature != kConsoleControls && feature != kFpsOverlay && feature != kMemoryModes;
 }
 
 const wchar_t* PadButtonName(int code)
@@ -25,4 +25,9 @@ int MenuBackButton()
     return 1;
 }
 } // namespace PortPlatform
+
+int port_HardwareMemoryMb()
+{
+    return 0;
+}
 #endif

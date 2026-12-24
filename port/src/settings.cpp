@@ -12,8 +12,12 @@
 #include "registry.hpp"
 #include "root_sound.hpp"
 #include <math.h>
+#include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
+
+bool port_LowMemory();
+int port_HardwareMemoryMb();
 
 // No std::wstring: with -fshort-wchar its traits would call the C library's 4-byte wide functions.
 
@@ -38,7 +42,7 @@ namespace PortSettings
 const Id kGeneral[] = {kSfxVolume, kMusicVolume, k3dSound, kTextSpeed, kLanguage};
 const s32 kNumGeneral = sizeof(kGeneral) / sizeof(kGeneral[0]);
 #if defined(GTA2_PORT_SDL)
-const Id kScreen[] = {kDisplay, kDisplayMode, kVsync, kFrameLimit, kShowFps, kBrightness, kLighting, kDayLength, kStartTime, kClock, kExplodingScores};
+const Id kScreen[] = {kDisplay, kDisplayMode, kVsync, kFrameLimit, kShowFps, kBrightness, kLighting, kDayLength, kStartTime, kClock, kExplodingScores, kMemoryMode};
 #else
 const Id kScreen[] = {kDisplay, kFrameLimit, kBrightness, kLighting, kExplodingScores};
 #endif
@@ -62,7 +66,7 @@ namespace
 const wchar_t* const kNames[kCount] = {L"SOUND EFFECTS", L"MUSIC", L"3D SOUND", L"TEXT SPEED", L"LANGUAGE",
                                        L"DISPLAY", L"BRIGHTNESS", L"LIGHTING", L"EXPLODING SCORES", L"FRAME LIMIT",
                                        L"TRUE COLOUR", L"BLOOM", L"PIXEL LIGHTING", L"CAR HEADLIGHTS",
-                                       L"VSYNC", L"DISPLAY MODE", L"CAMERA ZOOM", L"HUD SCALE", L"SAFE AREA", L"LIGHT EFFECTS", L"TEXTURE FILTERING", L"ANTI-ALIASING", L"CAMERA", L"SHADOWS", L"CAMERA TILT", L"ROTATION SPEED", L"ROTATION", L"PRESET", L"CYCLE LENGTH", L"START TIME", L"CLOCK", L"CONTROLS", L"AIM CAMERA", L"SHOW FPS"};
+                                       L"VSYNC", L"DISPLAY MODE", L"CAMERA ZOOM", L"HUD SCALE", L"SAFE AREA", L"LIGHT EFFECTS", L"TEXTURE FILTERING", L"ANTI-ALIASING", L"CAMERA", L"SHADOWS", L"CAMERA TILT", L"ROTATION SPEED", L"ROTATION", L"PRESET", L"CYCLE LENGTH", L"START TIME", L"CLOCK", L"CONTROLS", L"AIM CAMERA", L"SHOW FPS", L"MEMORY MODE"};
 
 struct Language
 {
@@ -131,6 +135,9 @@ const Translation kTranslations[] = {
     {L"FRAME LIMIT", NULL, {L"LIMITE IMAGES", L"BILDRATENLIMIT", L"LIMITE FOTOGRAMMI", L"LÍMITE IMÁGENES"}},
     {L"VSYNC", NULL, {L"VSYNC", L"VSYNC", L"VSYNC", L"VSYNC"}},
     {L"SHOW FPS", NULL, {L"AFFICHER FPS", L"FPS ANZEIGEN", L"MOSTRA FPS", L"MOSTRAR FPS"}},
+    {L"MEMORY MODE", NULL, {L"MODE MEMOIRE", L"SPEICHERMODUS", L"MODALITÀ MEMORIA", L"MODO MEMORIA"}},
+    {L"AUTO", NULL, {L"AUTO", L"AUTO", L"AUTO", L"AUTO"}},
+    {L"RESTART", NULL, {L"REDEMARRER", L"NEUSTART", L"RIAVVIA", L"REINICIAR"}},
     {L"ORIGINAL", NULL, {L"ORIGINAL", L"ORIGINAL", L"ORIGINALE", L"ORIGINAL"}},
     {L"UNLIMITED", NULL, {L"ILLIMITE", L"UNBEGRENZT", L"ILLIMITATO", L"ILIMITADO"}},
     {L"HUD SCALE", NULL, {L"TAILLE HUD", L"HUD-GRÖSSE", L"SCALA HUD", L"ESCALA HUD"}},
@@ -309,6 +316,8 @@ const char* ScreenName(Id id)
             return "port_aim_camera";
         case kShowFps:
             return "port_show_fps";
+        case kMemoryMode:
+            return "port_memory_mode";
         default:
             return "car_headlights";
     }
@@ -632,6 +641,8 @@ bool Available(Id id)
             return P::Has(P::kHudScale);
         case kShowFps:
             return P::Has(P::kFpsOverlay);
+        case kMemoryMode:
+            return P::Has(P::kMemoryModes);
         default:
             return true;
     }
@@ -880,11 +891,48 @@ void ApplyRenderOptions()
 #endif
 }
 
+s32 MemoryModeSetting()
+{
+    return Clamp(Screen(kMemoryMode), 0, 2);
+}
+
+// The mode a MEMORY MODE value runs in: AUTO by the model, 64 MB only where the machine has it.
+s32 MemoryModeMb(s32 value)
+{
+    const int hw = port_HardwareMemoryMb();
+    if (value == 1 || hw == 32)
+    {
+        return 32;
+    }
+    return 64;
+}
+
 void Value(Id id, wchar_t* pOut)
 {
     pOut[0] = 0;
     switch (id)
     {
+        case kMemoryMode:
+        {
+            const s32 v = Clamp(Screen(id), 0, 2);
+            if (v == 0)
+            {
+                wcscpy(pOut, Translate(L"AUTO"));
+                swprintf(pOut + wcslen(pOut), L" %d MB", MemoryModeMb(0));
+            }
+            else
+            {
+                swprintf(pOut, L"%d MB", v == 1 ? 32 : 64);
+            }
+            // Taken at start-up: a change shows until the game is started again.
+            if ((MemoryModeMb(v) == 32) != port_LowMemory())
+            {
+                wcscat(pOut, L" (");
+                wcscat(pOut, Translate(L"RESTART"));
+                wcscat(pOut, L")");
+            }
+            break;
+        }
         case kSfxVolume:
         case kMusicVolume:
             swprintf(pOut, L"%d", VolumeStep(gRegistry.Get_Sound_Setting(id == kSfxVolume ? "SFXVol" : "CDVol", 127)));
@@ -1100,6 +1148,14 @@ void Change(Id id, s32 delta)
         case kShowFps:
             SetScreen(id, Screen(id) ? 0 : 1);
             break;
+        case kMemoryMode:
+            // AUTO, 32 MB, 64 MB (not offered on a PSP-1000): for the next start-up, the sound bank and the
+            // textures are set up for one.
+            {
+                const s32 count = port_HardwareMemoryMb() == 32 ? 2 : 3;
+                SetScreen(id, Wrap(Clamp(Screen(id), 0, count - 1) + delta, count));
+            }
+            break;
         case kCamera:
             sCamera = !ChinatownCamera();
             SetScreen(id, sCamera);
@@ -1227,3 +1283,26 @@ Fix16 PortCameraZoom(Fix16 zoom)
     PortSettings::Zoom();
     return zoom * PortSettings::sZoomFactor;
 }
+
+// Once, at the first ask (the sound bank's allocation, at start-up): GTA2_MEMORY=32 or 64 for tests.
+bool port_LowMemory()
+{
+    static int sLow = -1;
+    if (sLow < 0)
+    {
+        sLow = 0;
+        if (port_HardwareMemoryMb())
+        {
+            const char* pEnv = getenv("GTA2_MEMORY");
+            s32 value = PortSettings::Available(PortSettings::kMemoryMode) ? PortSettings::MemoryModeSetting() : 0;
+            if (pEnv && *pEnv)
+            {
+                value = atoi(pEnv) == 32 ? 1 : 2;
+            }
+            sLow = PortSettings::MemoryModeMb(value) == 32;
+            printf("memory: %d MB machine, MEMORY MODE %d: the %s mode\n", port_HardwareMemoryMb(), (int)value, sLow ? "32 MB" : "64 MB");
+        }
+    }
+    return sLow != 0;
+}
+

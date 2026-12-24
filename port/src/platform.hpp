@@ -19,6 +19,7 @@ enum Feature
     kTwinStick, // a second stick to aim with
     kConsoleControls, // the console's own pad layout (compat/src/pad.cpp), CONTROLS CLASSIC or MODERN
     kFpsOverlay, // SHOW FPS: frame rate, CPU time and memory over the game
+    kMemoryModes, // MEMORY MODE: the PSP-1000's 32 MB or the later models' 64 MB, AUTO by the model
 };
 
 bool Has(Feature feature);

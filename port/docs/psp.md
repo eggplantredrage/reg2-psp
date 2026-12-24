@@ -3,8 +3,8 @@
 Status: plays in PPSSPP with the PC game's data. On a PSP-2000 it crashed at the first start, on an unaligned store
 (To do 2), now fixed and checked with PPSSPP's interpreter, not yet on the PSP again. In PPSSPP: the frontend, Downtown on foot and driving, sound and music, a
 twelve-car explosion chain with four wanted stars, at 30 fps and at 60 (FRAME LIMIT 60), with about 29 MB of heap in
-use. On hardware, speed and memory are what remain to measure (To do). Targets the PSP-2000 and
-later (64 MB); a PSP-1000's 32 MB is unlikely to be enough.
+use. On hardware, speed and memory are what remain to measure (To do). Runs on every model: the PSP-2000 and later
+(64 MB) as the PC game, the PSP-1000 (32 MB) in the 32 MB memory mode (Memory, below).
 
 Port by Kevin LeBlanc (eggplant48), on reG2-3DS's platform layer.
 
@@ -170,10 +170,41 @@ one that joins. The PC build of this was only syntax-checked here, not run.
 
 Test variables: `GTA2_NET_CONNECTION` (0, 1, 2: the connection without asking), `GTA2_NET_AUTO=host|join` (no
 buttons; the host starts when `GTA2_NET_PLAYERS` are in), `GTA2_NET_NAME`, `GTA2_NET_BOTS`, `GTA2_NET_BOT_SKILL`,
-`GTA2_NET_TIME`, `GTA2_NET_DROP` (percent of UDP datagrams lost, to test the resends), `GTA2_NET_PORT`.
+`GTA2_NET_TIME`, `GTA2_NET_MAP` (the offline game's map by its index; the run logs the list), `GTA2_NET_DROP` (percent
+of UDP datagrams lost, to test the resends), `GTA2_NET_PORT`.
 
 Two emulated PSPs: `PPSSPPHeadless --instance=1 --adhoc-server` and `--instance=2`, each with its own
 `--memstick`, sharing `--sync-file` (4096 zero bytes) with `--sync-count=2`.
+
+## Memory: the PSP-1000
+
+A PSP-2000 or later gives the game about 54 MB of heap (`MEMSIZE=1` in the EBOOT); the city takes about 30 MB. A
+PSP-1000 gives about 15 MB. The game decides at start-up which mode it runs in, for the whole run:
+`port_LowMemory()` (`port/src/settings.cpp`). MEMORY MODE on the SCREEN page: AUTO (the default) takes the machine's,
+told by the top of the user memory partition (`port_HardwareMemoryMb`: a block allocated from the top ends at
+0x0A000000 with 32 MB, 0x0C000000 with 64; the model itself is told only to kernel code); 32 MB forces the small mode
+on a later model (to try it); 64 MB is not offered on a PSP-1000. A change takes effect at the next start, and the
+menu says so (RESTART). `GTA2_MEMORY=32|64` overrides it in tests.
+
+The 32 MB mode, against the 64 MB one (the city's heap: about 30 MB down to 13.7 MB):
+
+| | 64 MB | 32 MB |
+|---|---|---|
+| Sound banks (the level's 6 MB, the pause menu's) | 16-bit | IMA ADPCM in 64-sample blocks that decode alone (`miles.cpp`), a quarter of the size, played from any offset; the game addresses a stand-in range it never reads |
+| Tiles | 64x64 | 32x32, every other texel (`gtx_0x106C::load_tiles`, `gPortTileShift`); the PSP shows a tile at about 36 pixels |
+| Sprite textures | registered for every sprite in every remap (about 90,000, 7 MB) | registered when first drawn (`TextureCache.cpp`) |
+| Texture budget | 12 MB | 1 MB, the least recently used evicted |
+| GE display list | 1 MB | 256 KB (a busy street takes under 40 KB) |
+| CPU surface (1 MB) | kept | allocated while the game draws on it, freed after 3 s unused |
+| Pause menu | the frontend's style and fonts, loaded with the city | the city's fonts |
+
+Both modes: palettes keep their colours and 565 table only (the texels are worked out at each conversion, a megabyte
+less), the heap leaves 1 MB outside it, not 2 (over 2 MB of 2 stayed free in a city).
+
+`GTA2_PSP_ALLOCLOG=<bytes>` logs every allocation of that size and more with its caller (against `build_psp/gta2.map`),
+tracks the live blocks of 1 KB and more (`GTA2_PSP_ALLOCMIN` for smaller), and lists who holds memory at each new peak
+(every `GTA2_PSP_ALLOCSTEP` bytes, 1 MB by default), with the `GTA2_LOOP_STATS` reports, and at a failed allocation.
+PPSSPP runs as a PSP-1000 with `--appendconfig` of an ini holding `[SystemParam]` `PSPModel = 0`.
 
 ## Tested in PPSSPP
 
@@ -191,6 +222,7 @@ Two emulated PSPs: `PPSSPPHeadless --instance=1 --adhoc-server` and `--instance=
 | Sound | the PSP audio driver, frontend music and game sounds (`--dump-audio`) |
 | Ad hoc, two PSPs | lobby found the game, both loaded Downtown 2P, clocks in step, the same DRAWN! scoreboard at the time limit |
 | Offline, three bots | 4-player Downtown; the bots find their way out and close in on the nearest player |
+| PSP-1000 (32 MB mode) | frontend, Downtown 13.6 to 13.7 MB of heap of 15.2, the pause menu, teleports across the city, six cars blown up; offline bot games in all three cities' multiplayer maps; a two-PSP-1000 ad hoc game to its DRAWN! scoreboard; sound (`GTA2_AUDIO_DRIVER=disk`) |
 
 PPSSPP's CPU timing is not the hardware's: the frame rates say there is no pathological slowdown left, not that a
 PSP keeps them.

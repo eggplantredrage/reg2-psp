@@ -469,9 +469,11 @@ s32 TextColour(bool selected, bool dim)
 
 // The pages' text: the frontend's plain white score font, smaller than its menus'; a selected line in its
 // red-rimmed one, reddened by a remap. Neither has a '-', drawn as a bar.
+bool sGameFonts;
+
 s16 MenuFont()
 {
-    return gFrontendScoreFont;
+    return sGameFonts ? gStyleTextFont : gFrontendScoreFont;
 }
 
 const u16 kRedRemap = 4;
@@ -482,7 +484,7 @@ const f32 kDashY = 8;
 f32 TextAt(const wchar_t* pText, f32 x, f32 y, s16 font, bool selected, bool dim, bool draw)
 {
     const bool bars = GetCharWidthFromFontType(font, L'-') < 3;
-    font = selected && font == MenuFont() ? gFrontendPlayMenuScoreFont : font;
+    font = selected && font == MenuFont() && !sGameFonts ? gFrontendPlayMenuScoreFont : font;
     f32 width = 0;
     while (*pText)
     {
@@ -778,7 +780,7 @@ void DrawHints()
     const Hint* pHints = capturing ? kCapture : kNavigate;
     const s32 count = capturing && sColumn == kKeyColumn ? 1 : 2;
     const s16 font = MenuFont();
-    const s16 buttonFont = gFrontendHeadingFont;
+    const s16 buttonFont = sGameFonts ? gStyleTextFont : gFrontendHeadingFont;
     // Between the frontend's two logos (x 70 to 550): longer translations start further left, then
     // come closer together.
     const f32 kLeft = 70;
@@ -787,8 +789,10 @@ void DrawHints()
     f32 width = 0;
     for (s32 i = 0; i < count; i++)
     {
-        const bool button = pad && pHints[i].mButton;
-        width += (button ? kDisc : Width(Translate(pHints[i].mKey), font) + 10) + Width(Translate(pHints[i].mLabel), font);
+        // The level's fonts (the 32 MB mode's pause menu) have no disc: the button's name as a key's.
+        const bool button = pad && pHints[i].mButton && !sGameFonts;
+        const wchar_t* pKey = pad && pHints[i].mButton ? pHints[i].mButton : Translate(pHints[i].mKey);
+        width += (button ? kDisc : Width(pKey, font) + 10) + Width(Translate(pHints[i].mLabel), font);
     }
     f32 gap = 40;
     f32 x = kRight - width - gap * (count - 1);
@@ -801,7 +805,7 @@ void DrawHints()
     const f32 y = 440;
     for (s32 i = 0; i < count; i++)
     {
-        if (pad && pHints[i].mButton)
+        if (pad && pHints[i].mButton && !sGameFonts)
         {
             Sprite(kDiscSprite, x + 10, y + 12);
             Text(pHints[i].mButton, x + 10 - Width(pHints[i].mButton, buttonFont) / 2, y, buttonFont);
@@ -809,7 +813,7 @@ void DrawHints()
         }
         else
         {
-            const wchar_t* pKey = Translate(pHints[i].mKey);
+            const wchar_t* pKey = pad && pHints[i].mButton ? pHints[i].mButton : Translate(pHints[i].mKey);
             Text(pKey, x, y, font);
             x += Width(pKey, font) + 10;
         }
@@ -1156,5 +1160,9 @@ void Draw(f32 scale, f32 left, f32 top, bool panel)
         }
     }
     DrawHints();
+}
+void UseGameFonts(bool use)
+{
+    sGameFonts = use;
 }
 } // namespace PortMenu

@@ -19,6 +19,10 @@
 EXTERN_GLOBAL(s16, word_7064D8);
 
 void port_SoundDataLoaded(const void* p, size_t len);
+void* port_AllocSoundBank(size_t size);
+void port_FreeSoundBank(void* p);
+size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size);
+bool port_LowMemory();
 
 namespace PortPauseMenu
 {
@@ -56,6 +60,11 @@ TextureCache* sGameTextures;
 
 void UseFrontendStyle(bool registering)
 {
+    if (!sStyle)
+    {
+        // The 32 MB memory mode's menu, on the level's style and fonts (PortMenu::UseGameFonts).
+        return;
+    }
     sGameStyle = gGtx_0x106C;
     sGameTextures = gTextureCache_15D8;
     gGtx_0x106C = sStyle;
@@ -74,6 +83,10 @@ void UseFrontendStyle(bool registering)
 
 void UseGameStyle()
 {
+    if (!sGameStyle)
+    {
+        return;
+    }
     gGtx_0x106C = sGameStyle;
     gTextureCache_15D8 = sGameTextures;
     if (pgbh_RegisterPalette == RegisterPalette)
@@ -117,6 +130,8 @@ void FreeStyle()
     GTA2_DELETE_AND_NULL(sTextures);
     GTA2_DELETE_AND_NULL(sStyle);
     UseGameStyle();
+    sGameStyle = NULL;
+    sGameTextures = NULL;
 }
 
 // The frontend's menu sounds, fstyle's samples 0 to 11: a left and a right one for each result up to
@@ -145,8 +160,9 @@ bool LoadSoundData()
             end = entry.mOffset + entry.mSampleLength > end ? entry.mOffset + entry.mSampleLength : end;
         }
         const size_t size = end - sSoundFirst;
-        sSoundData = static_cast<u8*>(AIL_mem_alloc_lock(size));
-        ok = sSoundData && fseek(pRaw, sSoundFirst, SEEK_SET) == 0 && fread(sSoundData, 1, size, pRaw) == size;
+        // As the level's bank: ADPCM in the 32 MB memory mode (miles.cpp).
+        sSoundData = static_cast<u8*>(port_AllocSoundBank(size));
+        ok = sSoundData && fseek(pRaw, sSoundFirst, SEEK_SET) == 0 && port_ReadSoundBank(sSoundData, pRaw, size) == size;
         if (ok)
         {
             port_SoundDataLoaded(sSoundData, size);
@@ -162,7 +178,7 @@ bool LoadSoundData()
     }
     if (!ok)
     {
-        AIL_mem_free_lock(sSoundData);
+        port_FreeSoundBank(sSoundData);
         sSoundData = NULL;
     }
     return ok;
@@ -229,6 +245,7 @@ void Close()
 {
     sOpen = false;
     PortMenu::Close();
+    PortMenu::UseGameFonts(false);
     if (gGame_0x40->IsPaused())
     {
         gGame_0x40->Unpause();
@@ -256,7 +273,9 @@ bool IsOpen()
 
 void Preload()
 {
-    if (!sStyle)
+    // The 32 MB memory mode has no room for the frontend's style beside the city's (a megabyte and a half): its
+    // menu draws with the city's fonts.
+    if (!sStyle && !port_LowMemory())
     {
         LoadStyle();
     }
@@ -282,10 +301,11 @@ bool HandleKey(s32 action, Player* pPlayer)
             return false;
         }
         sOpen = true;
-        if (!sStyle)
+        if (!sStyle && !port_LowMemory())
         {
             LoadStyle();
         }
+        PortMenu::UseGameFonts(!sStyle);
         OpenSounds();
         PortMenu::Open();
         if (!gGame_0x40->IsPaused())

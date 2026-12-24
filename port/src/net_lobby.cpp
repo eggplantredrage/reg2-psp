@@ -606,6 +606,21 @@ int LobbyFrame(PortLobbyView::Key key, Screen* pOut)
             {
                 pUi->SetSetting(7, atoi(t));
             }
+            if (const char* m = getenv("GTA2_NET_MAP")) // tests: the map, by its index in the list
+            {
+                const s32 idx = atoi(m);
+                for (s32 i = 0; i < pUi->mTotalMapCount; i++)
+                {
+                    fprintf(stderr, "net: map %d is %s (%s), %d players\n", (int)i, pUi->mMaps[i].mMapName, pUi->mMaps[i].mStyleName,
+                            (int)pUi->mMaps[i].mPlayerCount);
+                }
+                if (idx >= 0 && idx < pUi->mTotalMapCount)
+                {
+                    pUi->SetSetting(1, idx);
+                    fprintf(stderr, "net: map %d, %s (%s), %d players\n", (int)idx, pUi->mMaps[idx].mMapName, pUi->mMaps[idx].mStyleName,
+                            (int)pUi->mMaps[idx].mPlayerCount);
+                }
+            }
             sL.mStatus = "Offline: you against the bots";
         }
         else

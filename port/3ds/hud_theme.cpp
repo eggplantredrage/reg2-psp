@@ -149,7 +149,8 @@ bool BuildTile(IRenderer& renderer)
     {
         for (s32 x = 0; x < kTileSize; x++)
         {
-            const u8 index = pTexels[y * 256 + x];
+            const s32 shift = gPortTileShift; // half-size tiles in the 32 MB memory mode
+            const u8 index = pTexels[((y * 64 / kTileSize) >> shift) * (256 >> shift) + ((x * 64 / kTileSize) >> shift)];
             const u32 c = index ? pPal[index * 64] : 0;
             image[y * kTileSize + x] = Rgba((c >> 16) & 0xFF, (c >> 8) & 0xFF, c & 0xFF);
         }

@@ -12,6 +12,13 @@
 #include <windows.h>
 #include "enums.hpp"
 
+#if defined(GTA2_PORT)
+u8 gPortTileShift;
+bool port_LowMemory();
+// Textures whose pixels are there are half their registered size, in rows of 128 (gbh_api.cpp).
+void port_SetHalfSizePixels(const u8* pBegin, const u8* pEnd);
+#endif
+
 // Forward declarations: the functions below are in address order
 void __stdcall ClearPixelsOfColourInRow(u8* pData, s32 width, u8 clear_target);
 
@@ -550,6 +557,35 @@ void gtx_0x106C::load_delta_store(u32 dels_chunk_size)
 MATCH_FUNC(0x5AADF0)
 void gtx_0x106C::load_tiles(u32 tile_chunk_len)
 {
+#if defined(GTA2_PORT)
+    gPortTileShift = 0;
+    if (port_LowMemory() && tile_chunk_len % 65536 == 0)
+    {
+        // Each 256x256 page of 16 tiles read alone and kept at 128x128, every other texel of every other row:
+        // a quarter of the memory. The PSP shows a tile at about 36 texels on its screen.
+        gPortTileShift = 1;
+        mTiles = static_cast<u8*>(Memory::Aligned_malloc(tile_chunk_len / 4, &mTilesUnaligned));
+        u8* pPage = static_cast<u8*>(malloc(65536));
+        for (u32 page = 0; page < tile_chunk_len / 65536; page++)
+        {
+            const u32 pageSize = 65536;
+            File::Global_Read(pPage, pageSize);
+            u8* pOut = mTiles + page * 16384;
+            for (u32 y = 0; y < 128; y++)
+            {
+                for (u32 x = 0; x < 128; x++)
+                {
+                    pOut[y * 128 + x] = pPage[(y * 2) * 256 + x * 2];
+                }
+            }
+        }
+        free(pPage);
+        port_SetHalfSizePixels(mTiles, mTiles + tile_chunk_len / 4);
+        InitTileMapping();
+        return;
+    }
+    port_SetHalfSizePixels(NULL, NULL);
+#endif
     mTiles = static_cast<u8*>(Memory::Aligned_malloc(tile_chunk_len, &mTilesUnaligned));
     File::Global_Read(mTiles, tile_chunk_len);
     InitTileMapping();

@@ -39,9 +39,9 @@ enum
 struct PalEntry
 {
     u16 m565[512];
-    u32 mRgba[2][256];
     u32 mRaw[256]; // game palette colours, 0x00RRGGBB
-    u8 mBits[2][256]; // TexelBits of mRgba
+    // The texels of the two variants are worked out from mRaw at each conversion (PaletteRgba): kept here they
+    // took 2.5 KB a palette, a megabyte for a city's 400.
 };
 
 // field_1C_ptr of a texture.
@@ -97,6 +97,7 @@ struct LightInternal
 IRenderer* gRenderer;
 SGlobals gGlobals;
 PalEntry* gPals[16384];
+void PaletteRgba(const PalEntry* pPal, int variant, u32* pRgba, u8* pBits);
 std::vector<ImageEntry> gImages;
 LightInternal gLights[256];
 u32 gNumLights;
@@ -227,6 +228,10 @@ TexData* Data(STexture* pTexture)
     return pTexture ? (TexData*)pTexture->field_1C_ptr : 0;
 }
 
+// Pixels kept at half size there (port_SetHalfSizePixels).
+const u8* gHalfBegin;
+const u8* gHalfEnd;
+
 STexture* NewTexture(s32 width, s32 height, u8* pData)
 {
     STexture* pTexture = (STexture*)malloc(sizeof(STexture));
@@ -289,34 +294,41 @@ RTexture* Resolve(STexture* pTexture, int variant)
         else if (pTexture->field_14_original_pixel_data_ptr && pTexture->field_18_pPaltData && w > 0 && h > 0)
         {
             const PalEntry* pPal = (const PalEntry*)pTexture->field_18_pPaltData;
-            const u32* pal = pPal->mRgba[variant];
-            const u8* bits = pPal->mBits[variant];
+            u32 pal[256];
+            u8 bits[256];
+            PaletteRgba(pPal, variant, pal, bits);
             const RMipmaps mipmaps = variant == kAlpha ? RMIP_ALPHA : RMIP_OPAQUE;
-            const s32 slot = SlotSize(w, h);
+            const u8* pPixels = pTexture->field_14_original_pixel_data_ptr;
+            const bool half = pPixels >= gHalfBegin && pPixels < gHalfEnd;
+            // Kept at half size (the 32 MB memory mode's tiles): converted and uploaded at that size, the
+            // coordinates being the same fractions of the texture.
+            const s32 stride = half ? 128 : 256;
+            const s32 cw = half ? w / 2 : w, ch = half ? h / 2 : h;
+            const s32 slot = SlotSize(w, h) >> (half ? 1 : 0);
             gConvertBuffer.resize((size_t)slot * slot);
             u32 texels = ~0u;
-            for (s32 y = 0; y < h; y++)
+            for (s32 y = 0; y < ch; y++)
             {
-                // Sprite and tile pages are 256 pixels wide.
-                const u8* src = pTexture->field_14_original_pixel_data_ptr + (size_t)y * 256;
+                // Sprite and tile pages are 256 pixels wide (128 at half size).
+                const u8* src = pPixels + (size_t)y * stride;
                 u32* dst = &gConvertBuffer[(size_t)y * slot];
-                for (s32 x = 0; x < w; x++)
+                for (s32 x = 0; x < cw; x++)
                 {
                     dst[x] = pal[src[x]];
                     texels &= bits[src[x]];
                 }
-                if (w < slot)
+                if (cw < slot)
                 {
-                    dst[w] = dst[w - 1];
-                    memset(dst + w + 1, 0, (size_t)(slot - w - 1) * 4);
+                    dst[cw] = dst[cw - 1];
+                    memset(dst + cw + 1, 0, (size_t)(slot - cw - 1) * 4);
                 }
             }
-            if (h < slot)
+            if (ch < slot)
             {
-                memcpy(&gConvertBuffer[(size_t)h * slot], &gConvertBuffer[(size_t)(h - 1) * slot], (size_t)slot * 4);
-                memset(&gConvertBuffer[(size_t)(h + 1) * slot], 0, (size_t)(slot - h - 1) * slot * 4);
+                memcpy(&gConvertBuffer[(size_t)ch * slot], &gConvertBuffer[(size_t)(ch - 1) * slot], (size_t)slot * 4);
+                memset(&gConvertBuffer[(size_t)(ch + 1) * slot], 0, (size_t)(slot - ch - 1) * slot * 4);
             }
-            if (w + 1 < slot || h + 1 < slot)
+            if (cw + 1 < slot || ch + 1 < slot)
             {
                 texels &= TexelBits(0, mipmaps);
             }
@@ -331,7 +343,7 @@ RTexture* Resolve(STexture* pTexture, int variant)
     return pData->mTex[variant];
 }
 
-void ConvertPalette(PalEntry* pPal)
+void PaletteRgba(const PalEntry* pPal, int variant, u32* pRgba, u8* pBits)
 {
     for (s32 i = 0; i < 256; i++)
     {
@@ -340,18 +352,24 @@ void ConvertPalette(PalEntry* pPal)
         const u32 a = i == 0 ? 0 : 0xFF000000u;
         if (gTrueColour)
         {
-            pPal->mRgba[kOpaque][i] = pPal->mRgba[kAlpha][i] = r | (g << 8) | (b << 16) | a;
-            continue;
+            pRgba[i] = r | (g << 8) | (b << 16) | a;
         }
-        // 16-bit textures: bits truncated, expanded by replication when sampled.
-        pPal->mRgba[kOpaque][i] = ((r & 0xF8) | (r >> 5)) | (((g & 0xFC) | (g >> 6)) << 8) | (((b & 0xF8) | (b >> 5)) << 16) | a;
-        pPal->mRgba[kAlpha][i] = ((r >> 4) * 17) | (((g >> 4) * 17) << 8) | (((b >> 4) * 17) << 16) | a;
+        else if (variant == kOpaque)
+        {
+            // 16-bit textures: bits truncated, expanded by replication when sampled.
+            pRgba[i] = ((r & 0xF8) | (r >> 5)) | (((g & 0xFC) | (g >> 6)) << 8) | (((b & 0xF8) | (b >> 5)) << 16) | a;
+        }
+        else
+        {
+            pRgba[i] = ((r >> 4) * 17) | (((g >> 4) * 17) << 8) | (((b >> 4) * 17) << 16) | a;
+        }
+        pBits[i] = (u8)TexelBits(pRgba[i], variant == kOpaque ? RMIP_OPAQUE : RMIP_ALPHA);
     }
-    for (s32 i = 0; i < 256; i++)
-    {
-        pPal->mBits[kOpaque][i] = (u8)TexelBits(pPal->mRgba[kOpaque][i], RMIP_OPAQUE);
-        pPal->mBits[kAlpha][i] = (u8)TexelBits(pPal->mRgba[kAlpha][i], RMIP_ALPHA);
-    }
+}
+
+// The texels follow the options through gTextureEpoch (PaletteRgba reads gTrueColour at each conversion).
+void ConvertPalette(PalEntry*)
+{
 }
 
 // Follows option changes (live toggle, ini edits): palettes and textures are converted again.
@@ -1882,3 +1900,11 @@ s32 port_MapCacheFarLights(f32 x0, f32 y0, f32 z0, f32 x1, f32 y1, f32 z1, f32* 
     }
     return (s32)n;
 }
+
+void port_SetHalfSizePixels(const u8* pBegin, const u8* pEnd)
+{
+    gHalfBegin = pBegin;
+    gHalfEnd = pEnd;
+    gTextureEpoch++;
+}
+

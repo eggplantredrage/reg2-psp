@@ -42,6 +42,7 @@ enum Id
     kControls,
     kAimCamera,
     kShowFps,
+    kMemoryMode,
     kCount,
 };
 
@@ -110,6 +111,10 @@ bool AimCamera();
 
 // SHOW FPS: the frame rate, CPU time and memory over the game (port/3ds/fps_overlay.cpp).
 bool ShowFps();
+
+// MEMORY MODE as stored: 0 AUTO, 1 32 MB, 2 64 MB; and the mode a value runs in on this machine, 32 or 64.
+s32 MemoryModeSetting();
+s32 MemoryModeMb(s32 value);
 
 // SAFE AREA: the part of the screen's width or height kept clear at each edge, 0 to 0.1.
 f32 SafeArea();

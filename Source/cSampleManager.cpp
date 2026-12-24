@@ -8,6 +8,9 @@ DEFINE_GLOBAL(cSampleManager, gSampManager, 0x6FFF00);
 #if defined(GTA2_PORT_SDL)
 void port_StopSamplesIn(const void* p, size_t len);
 void port_SoundDataLoaded(const void* p, size_t len);
+void* port_AllocSoundBank(size_t size);
+void port_FreeSoundBank(void* p);
+size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size);
 #endif
 
 struct voc_name
@@ -292,7 +295,11 @@ bool cSampleManager::OpenDigitalDriver(bool b16Bit, bool bStereo, s32 sampleRate
 
     AllocSample();
 
+#if defined(GTA2_PORT_SDL)
+    mpAudioBuffer1 = port_AllocSoundBank(6100000);
+#else
     mpAudioBuffer1 = AIL_mem_alloc_lock(6100000);
+#endif
     if (!mpAudioBuffer1)
     {
         ReleaseSample();
@@ -494,7 +501,11 @@ void cSampleManager::Shutdown()
     Reset3DSamples();
     Terminate();
 
+#if defined(GTA2_PORT_SDL)
+    port_FreeSoundBank(mpAudioBuffer1);
+#else
     AIL_mem_free_lock(mpAudioBuffer1);
+#endif
     mpAudioBuffer1 = NULL;
     mpAudioBuffer2 = NULL;
     AIL_waveOutClose(mhDriver);
@@ -1153,7 +1164,11 @@ bool cSampleManager::LoadWavSdtData(const char_type* pRawOrSdtName)
     // The port mixes from the bank as the samples play: those still playing would play the new bank.
     port_StopSamplesIn(mpAudioBuffer1, 6100000);
 #endif
+#if defined(GTA2_PORT_SDL)
+    port_ReadSoundBank(mpAudioBuffer1, hRawFile, rawFileSize);
+#else
     fread(mpAudioBuffer1, 1u, rawFileSize, hRawFile);
+#endif
 #if defined(GTA2_PORT_SDL)
     port_SoundDataLoaded(mpAudioBuffer1, rawFileSize);
 #endif

@@ -1,5 +1,6 @@
 // Links between the Win32 compat layer, the input layer and the renderer.
 #pragma once
+#include <stdio.h>
 
 #include <windows.h>
 #include <SDL3/SDL.h>
@@ -145,6 +146,16 @@ void port_SuspendSound(bool suspended); // miles.cpp
 void port_StopSamplesIn(const void* p, size_t len);
 // After sounds were loaded there, from AIL_mem_alloc_lock (miles.cpp).
 void port_SoundDataLoaded(const void* p, size_t len);
+// The game's sound bank (cSampleManager): in the 32 MB memory mode a stand-in address range, the samples kept
+// as IMA ADPCM at a quarter of the bytes and played from there (miles.cpp).
+void* port_AllocSoundBank(size_t size);
+void port_FreeSoundBank(void* p);
+size_t port_ReadSoundBank(void* pBank, FILE* pFile, size_t size);
+
+// MEMORY MODE (settings.cpp): true for the 32 MB mode, the PSP-1000's, chosen at start-up for the whole run.
+bool port_LowMemory();
+// The machine's memory as the platform knows it: 32 or 64 (MB) on the PSP, 0 where it doesn't matter.
+int port_HardwareMemoryMb();
 
 #include "../../renderer/port_exports.hpp"
 

@@ -1,5 +1,6 @@
 // CreateGLContext for the PSP: sceGu set up once, two RGB565 framebuffers at the start of VRAM (dithered), no depth
 // buffer: the game draws back to front. The rest of VRAM (about 1.4 MB) is left for a texture cache later.
+#include <malloc.h>
 #include "gu_context.hpp"
 #include "../renderer/gl_context.hpp"
 #include "psp_types.hpp"
@@ -11,14 +12,16 @@
 #include <stdlib.h>
 #include <string.h>
 
+bool port_LowMemory();
+
 namespace
 {
 const int kBufferWidth = 512; // the GE's framebuffer stride, in pixels
 const size_t kFrameBytes = (size_t)kBufferWidth * GuContext::kScreenH * 2;
-// One frame's commands and vertices; the renderer syncs at the end of each frame, so one list is enough.
-const size_t kListBytes = 1024 * 1024;
-
-unsigned int __attribute__((aligned(64))) sList[kListBytes / sizeof(unsigned int)];
+// One frame's commands and vertices; the renderer syncs at the end of each frame, so one list is enough. A
+// megabyte, a quarter in the 32 MB memory mode (a busy street takes under 40 KB), from the heap.
+size_t sListBytes;
+unsigned int* sList;
 bool sUp;
 bool sVsync = true;
 int sFramesShown;
@@ -59,9 +62,19 @@ IGLContext* CreateGLContext(SDL_Window*, const char** ppError)
         sVsync = !(vsync && strcmp(vsync, "0") == 0);
 
         GuContext::Trace("psp: GE set-up: sceGuInit");
+        sListBytes = port_LowMemory() ? 256 * 1024 : 1024 * 1024;
+        sList = (unsigned int*)memalign(64, sListBytes);
+        if (!sList)
+        {
+            if (ppError)
+            {
+                *ppError = "no memory for the GE's display list";
+            }
+            return 0;
+        }
         // The list is written through its uncached mirror (sceGuStart): no dirty cache line of it may be written back
         // over it later.
-        sceKernelDcacheWritebackInvalidateRange(sList, sizeof(sList));
+        sceKernelDcacheWritebackInvalidateRange(sList, sListBytes);
         sceGuInit();
         GuContext::Trace("psp: GE set-up: first list");
         sceGuStart(GU_DIRECT, sList);
@@ -113,7 +126,7 @@ unsigned int* List()
 
 size_t ListBytes()
 {
-    return kListBytes;
+    return sListBytes;
 }
 
 bool Tracing()

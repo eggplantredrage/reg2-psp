@@ -38,6 +38,8 @@ bool PadMode();
 void Open();
 // The menu is gone: the settings changed in it are saved now rather than at each change.
 void Close();
+// The pause menu in the 32 MB memory mode draws with the level's fonts: there is no room for the frontend's style.
+void UseGameFonts(bool use);
 
 Result HandleInput(Input input);
 
