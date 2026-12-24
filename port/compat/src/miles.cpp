@@ -46,7 +46,7 @@ struct Sample
     bool mSigned8 = false;
     // In the 32 MB memory mode's banks: mono 16-bit frames as IMA ADPCM, mData that bank's blocks.
     bool mAdpcm = false;
-    u32 mAdpcmFirst = 0;  // the first frame's sample in the bank
+    u32 mAdpcmFirst = 0;  // the first frame's byte offset in the 16-bit bank
     u32 mAdpcmBlocks = 0; // the bank's
     S32 mRate = 22050;
     S32 mVolume = 127;
@@ -496,15 +496,18 @@ void DecodeAdpcmBlock(const u8* pBlock, s16* pOut)
 struct AdpcmCursor
 {
     const u8* mBank;
-    u32 mFirst;  // the sound's first sample in the bank
-    u32 mBlocks; // in the bank
+    u32 mFirstByte; // where the sound starts, as a byte offset into the 16-bit bank
+    u32 mBlocks;    // in the bank
     u32 mBlock = ~0u;
     s16 mPcm[kAdpcmBlock * 2];
 
-    float Value(u32 idx)
+    s16 Sample(u32 at)
     {
-        const u32 at = mFirst + idx;
         const u32 block = at / kAdpcmBlock;
+        if (block >= mBlocks)
+        {
+            return 0; // past the bank: nothing is read there
+        }
         if (block != mBlock && block != mBlock + 1)
         {
             mBlock = block;
@@ -514,11 +517,27 @@ struct AdpcmCursor
                 DecodeAdpcmBlock(mBank + (size_t)(block + 1) * kAdpcmBlockBytes, mPcm + kAdpcmBlock);
             }
         }
-        if (block >= mBlocks)
-        {
-            return 0.0f;
-        }
-        return mPcm[at - mBlock * kAdpcmBlock] / 32768.0f;
+        return mPcm[at - mBlock * kAdpcmBlock];
+    }
+
+    // A 16-bit sound's frame.
+    float Value(u32 idx)
+    {
+        return Sample(mFirstByte / 2 + idx) / 32768.0f;
+    }
+
+    // An 8-bit sound's frame: the game plays the police radio's words on an 8-bit handle, each byte of the 16-bit
+    // data a sample (the radio's crackle), low byte first.
+    float Byte(u32 idx, u8 flip8)
+    {
+        const u32 byte = mFirstByte + idx;
+        const u16 v = (u16)Sample(byte / 2);
+        return (s8)((u8)((byte & 1) ? v >> 8 : v) ^ flip8) / 128.0f;
+    }
+
+    float Frame(bool b16, u32 idx, u8 flip8)
+    {
+        return b16 ? Value(idx) : Byte(idx, flip8);
     }
 };
 
@@ -623,7 +642,7 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
         }
         else
         {
-            l = r = kAdpcm ? cursor.Value(f) * (1 - t) + cursor.Value(f2) * t
+            l = r = kAdpcm ? cursor.Frame(k16, f, flip8) * (1 - t) + cursor.Frame(k16, f2, flip8) * t
                            : SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
         }
         out[i * 2] += l * gainL * fade;
@@ -691,7 +710,7 @@ void MixSampleAs(Sample* s, float* out, int frames, u32 loopStart, u32 loopEnd, 
         }
         else
         {
-            l = r = kAdpcm ? cursor.Value(f) * (1 - t) + cursor.Value(f2) * t
+            l = r = kAdpcm ? cursor.Frame(k16, f, flip8) * (1 - t) + cursor.Frame(k16, f2, flip8) * t
                            : SampleValue<k16>(pData, f, flip8) * (1 - t) + SampleValue<k16>(pData, f2, flip8) * t;
         }
         out[i * 2] += l * gainL * fade;
@@ -734,9 +753,10 @@ void MixSample(Sample* s, float* out, int frames)
     }
     if (s->mAdpcm)
     {
-        // The bank's sounds are mono 16-bit.
-        mix = (s->mFade < 0 && s->mGain[0] == left && s->mGain[1] == right) ? MixSampleAs<false, true, true, true>
-                                                                            : MixSampleAs<false, true, false, true>;
+        // The bank's sounds are mono, played as 16-bit or (the police radio) as 8-bit.
+        const bool steady = s->mFade < 0 && s->mGain[0] == left && s->mGain[1] == right;
+        mix = b16 ? (steady ? MixSampleAs<false, true, true, true> : MixSampleAs<false, true, false, true>)
+                  : (steady ? MixSampleAs<false, false, true, true> : MixSampleAs<false, false, false, true>);
     }
     mix(s, out, frames, loopStart, loopEnd, left, right);
 }
@@ -1117,11 +1137,22 @@ void StopSample(Sample* s)
         if (s->mAdpcm)
         {
             AdpcmCursor cursor = {s->mData, s->mAdpcmFirst, s->mAdpcmBlocks};
-            pCopy->mOwned.resize(frames * 2);
+            const bool b16 = (s->mFormat & DIG_F_16BITS_MASK) != 0;
+            pCopy->mOwned.resize(frames * frameBytes);
             for (u32 i = 0; i < frames; i++)
             {
-                const s16 v = (s16)(cursor.Value(first + i) * 32768.0f);
-                memcpy(&pCopy->mOwned[i * 2], &v, 2);
+                if (b16)
+                {
+                    const s16 v = cursor.Sample(s->mAdpcmFirst / 2 + first + i);
+                    memcpy(&pCopy->mOwned[i * 2], &v, 2);
+                }
+                else
+                {
+                    // As read: the 16-bit data's bytes.
+                    const u32 byte = s->mAdpcmFirst + first + i;
+                    const u16 v = (u16)cursor.Sample(byte / 2);
+                    pCopy->mOwned[i] = (u8)((byte & 1) ? v >> 8 : v);
+                }
             }
             pCopy->mAdpcm = false;
         }
@@ -1521,10 +1552,11 @@ DXDEC void AILCALL AIL_set_sample_address(HSAMPLE h, void FAR* start, U32 len)
     S(h)->mAdpcm = pBank != NULL;
     if (pBank)
     {
-        // Byte offsets of 16-bit data in the game's terms: mData is the bank's blocks, mAdpcmFirst the sample.
-        const u32 at = (u32)((size_t)(p - pBank->mBase) / 2);
-        p = at < pBank->mSamples ? pBank->mAdpcm.data() : NULL;
-        len = p ? (U32)SDL_min((size_t)len, (size_t)(pBank->mSamples - at) * 2) : 0;
+        // Byte offsets of 16-bit data in the game's terms, read as 16-bit or 8-bit by the handle's type:
+        // mData is the bank's blocks, mAdpcmFirst the byte offset. The length stays inside the bank.
+        const u32 at = (u32)(size_t)(p - pBank->mBase);
+        p = at < pBank->mSamples * 2 ? pBank->mAdpcm.data() : NULL;
+        len = p ? (U32)SDL_min((size_t)len, (size_t)pBank->mSamples * 2 - at) : 0;
         S(h)->mAdpcmFirst = at;
         S(h)->mAdpcmBlocks = (u32)(pBank->mAdpcm.size() / kAdpcmBlockBytes);
     }

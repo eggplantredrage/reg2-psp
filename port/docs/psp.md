@@ -190,10 +190,10 @@ The 32 MB mode, against the 64 MB one (the city's heap: about 30 MB down to 13.7
 
 | | 64 MB | 32 MB |
 |---|---|---|
-| Sound banks (the level's 6 MB, the pause menu's) | 16-bit | IMA ADPCM in 64-sample blocks that decode alone (`miles.cpp`), a quarter of the size, played from any offset; the game addresses a stand-in range it never reads |
+| Sound banks (the level's 6 MB, the pause menu's) | 16-bit | IMA ADPCM in 64-sample blocks that decode alone (`miles.cpp`), a quarter of the size, played from any offset; the game addresses a stand-in range it never reads. The police radio plays its words on an 8-bit handle, each byte of the 16-bit data a sample: rebuilt from the decoded samples, and no read goes past the bank |
 | Tiles | 64x64 | 32x32, every other texel (`gtx_0x106C::load_tiles`, `gPortTileShift`); the PSP shows a tile at about 36 pixels |
 | Sprite textures | registered for every sprite in every remap (about 90,000, 7 MB) | registered when first drawn (`TextureCache.cpp`) |
-| Texture budget | 12 MB | 1 MB, the least recently used evicted |
+| Texture budget | 12 MB | 1.5 MB, the least recently used evicted (1 MB evicted and converted again some 370 times in 45 s of a twelve-car explosion chain, 1.5 MB 70) |
 | GE display list | 1 MB | 256 KB (a busy street takes under 40 KB) |
 | CPU surface (1 MB) | kept | allocated while the game draws on it, freed after 3 s unused |
 | Pause menu | the frontend's style and fonts, loaded with the city | the city's fonts |

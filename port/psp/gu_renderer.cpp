@@ -548,7 +548,7 @@ bool GuRenderer::Init(Loader, const char** ppError)
     }
     Impl* p = new Impl;
     // The 32 MB memory mode's textures are a third the size (half-size tiles), and the heap is small.
-    p->mBudget = port_LowMemory() ? (size_t)1 << 20 : p->mBudget;
+    p->mBudget = port_LowMemory() ? (size_t)3 << 19 : p->mBudget;
     if (const char* mb = getenv("GTA2_PSP_TEXMB"))
     {
         const int v = atoi(mb);
