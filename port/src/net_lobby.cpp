@@ -761,12 +761,4 @@ bool BackToSinglePlayer()
     return sBackToSingle;
 }
 
-void RestartIntoMultiplayer()
-{
-    fprintf(stderr, "lobby: starting again for multiplayer\n");
-    if (!PortLobbyView::Restart("-N"))
-    {
-        fprintf(stderr, "lobby: could not start again\n");
-    }
-}
 } // namespace PortLobby

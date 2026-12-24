@@ -19,6 +19,9 @@ EXTERN_GLOBAL(SoundObject, snd1);
 bool port_TakeMouse(float* pX, float* pY, int* pLeft, int* pRight, int* pWheel);
 #endif
 
+bool port_StartNetworkGameFromFrontend(); // winmain.cpp
+void port_EndNetworkGame();
+
 namespace PortOptionsMenu
 {
 namespace
@@ -179,11 +182,27 @@ int StartMenuScreenIdx(int option)
 bool Update(Frontend* pFrontend)
 {
 #if defined(GTA2_PORT_SDL) && !defined(__3DS__)
-    // MULTIPLAYER: network games start before the frontend (Start_NetworkGame), so the game starts again with -N.
+    // MULTIPLAYER: the lobby here and now (as -N runs it before the frontend), then the network game booted as
+    // PLAY boots a map; back from the lobby, the start menu as it was.
     if (pFrontend->mCurrentPageIdx == MENUPAGE_START_MENU && pFrontend->mReturnPressed &&
         pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mCurrentOptionIdx == 2)
     {
-        PortLobby::RestartIntoMultiplayer();
+        pFrontend->mReturnPressed = false;
+        if (port_StartNetworkGameFromFrontend())
+        {
+            pFrontend->SetWinMainStateToBootMap();
+        }
+        pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mCurrentOptionIdx = 2;
+        return true;
+    }
+    // A network game's results: back to the start menu, alone again (the original quit to the GTA2 Manager).
+    if (pFrontend->mCurrentPageIdx == MENUPAGE_MULTIPLAYER_RESULTS && (pFrontend->mReturnPressed || pFrontend->mEscapePressed))
+    {
+        pFrontend->mReturnPressed = false;
+        pFrontend->mEscapePressed = false;
+        port_EndNetworkGame();
+        pFrontend->ChangeMenuPage(MENUPAGE_START_MENU);
+        return true;
     }
 #endif
     if (pFrontend->mCurrentPageIdx != kMenuPage)

@@ -2716,6 +2716,32 @@ EXPORT bool __stdcall Start_NetworkGame(HINSTANCE hInstance)
     return bRet;
 }
 
+#if defined(GTA2_PORT_SDL)
+// The frontend's MULTIPLAYER (port/src/options_menu.cpp): what -N does before the frontend, from inside it. True
+// when a network game is set up and the frontend should boot it (InitializeGame takes bStartNetworkGame); false
+// when the player went back, the frontend carrying on as before.
+bool port_StartNetworkGameFromFrontend()
+{
+    bStartNetworkGame = 1;
+    if (!Start_NetworkGame(gHInstance) || !bStartNetworkGame)
+    {
+        bStartNetworkGame = 0;
+        return false;
+    }
+    return true;
+}
+
+// After a network game's results: single player again, the session closed.
+void port_EndNetworkGame()
+{
+    if (bStartNetworkGame)
+    {
+        gNetPlay.Disconnect();
+        bStartNetworkGame = 0;
+    }
+}
+#endif
+
 #pragma comment(lib, "Version.lib")
 
 MATCH_FUNC(0x5E5D60)

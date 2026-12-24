@@ -144,6 +144,15 @@ void FrameShown()
     }
 }
 
+void RestoreDisplay()
+{
+    if (sUp)
+    {
+        sceDisplayWaitVblankStart();
+        sceGuDisplay(GU_TRUE);
+    }
+}
+
 void Swap()
 {
     if (sVsync)

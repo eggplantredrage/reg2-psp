@@ -1,17 +1,15 @@
 // The network lobby's view on the PSP (port/src/net_lobby.hpp): text on the debug screen, before the game sets up
 // the GE, and the buttons. SELECT held at start-up asks for it.
 #include "../src/net_lobby.hpp"
+#include "gu_context.hpp"
 #include <pspctrl.h>
 #include <pspdebug.h>
 #include <pspdisplay.h>
 #include <pspkernel.h>
 #include <psputility.h>
-#include <psploadexec.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-extern const char* port_gArgv0; // compat/src/main.cpp
 
 namespace PortLobbyView
 {
@@ -143,6 +141,8 @@ void End()
     if (sBegun)
     {
         pspDebugScreenClear();
+        // From the frontend's MULTIPLAYER the GE was up: its display again (the debug screen set its own format).
+        GuContext::RestoreDisplay();
     }
     sShown.clear();
 }
@@ -193,26 +193,4 @@ void Wait()
     sceDisplayWaitVblankStart();
 }
 
-bool Restart(const char* pArgs)
-{
-    // The EBOOT again (argv[0] is its path), its arguments as the new argv: the path, then pArgs.
-    char path[256];
-    snprintf(path, sizeof(path), "%s", port_gArgv0 && *port_gArgv0 ? port_gArgv0 : "ms0:/PSP/GAME/reG2/EBOOT.PBP");
-    char args[320];
-    const int pathLen = (int)strlen(path) + 1;
-    const int argLen = (int)strlen(pArgs) + 1;
-    if (pathLen + argLen > (int)sizeof(args))
-    {
-        return false;
-    }
-    memcpy(args, path, pathLen);
-    memcpy(args + pathLen, pArgs, argLen);
-    struct SceKernelLoadExecParam param;
-    memset(&param, 0, sizeof(param));
-    param.size = sizeof(param);
-    param.args = pathLen + argLen;
-    param.argp = args;
-    param.key = NULL;
-    return sceKernelLoadExec(path, &param) >= 0;
-}
 } // namespace PortLobbyView
