@@ -92,7 +92,7 @@ endif()
 target_link_libraries(gta2 PRIVATE SDL3::SDL3-static
     pspdebug pspctrl psppower pspgu pspge pspdisplay psputility psprtc pspaudio pspvfpu
     pspnet pspnet_inet pspnet_apctl pspnet_adhoc pspnet_adhocctl pthread m)
-target_link_options(gta2 PRIVATE -Wl,-Map,gta2.map)
+target_link_options(gta2 PRIVATE -Wl,-Map,gta2.map -Wl,--wrap=malloc,--wrap=_Znwj,--wrap=_Znaj)
 
 # The XMB's title, art and sound, if present in GTA2_PSP_XMB_DIR: ICON0.PNG (144x80), PIC1.PNG (480x272, the
 # background), SND0.AT3 (ATRAC3 in RIFF, 44.1 kHz, under 500 KB: about 30 s at 132 kbps; atracdenc -e atrac3

@@ -10,6 +10,7 @@
 #include <pspkernel.h>
 #include <psppower.h>
 #include <stdio.h>
+#include <malloc.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -235,3 +236,49 @@ int MenuBackButton()
     return CircleSelects() ? 0 : 1;
 }
 } // namespace PortPlatform
+
+// GTA2_PSP_ALLOCLOG=<bytes>: every allocation of that size or more logged with its caller (against gta2.map), to see
+// what fills the heap (the PSP-1000 has about a third of the others' memory for it).
+extern "C" void* __real_malloc(size_t size);
+extern "C" void* __real__Znwj(size_t size);
+extern "C" void* __real__Znaj(size_t size);
+static size_t AllocLogFrom()
+{
+    // Read each time (only for large blocks): gta2_env.txt is loaded after the first allocations.
+    const char* p = getenv("GTA2_PSP_ALLOCLOG");
+    return p && *p ? (size_t)strtoul(p, NULL, 10) : 0;
+}
+static void AllocLog(const char* kind, size_t size, void* caller, void* p)
+{
+    static bool sIn;
+    if (size < 4096 || sIn)
+    {
+        return;
+    }
+    const size_t from = AllocLogFrom();
+    if (from && size >= from)
+    {
+        sIn = true;
+        struct mallinfo mi = mallinfo();
+        fprintf(stderr, "alloc: %s %u from %p -> %p (heap in use %u)\n", kind, (unsigned)size, caller, p, (unsigned)mi.uordblks);
+        sIn = false;
+    }
+}
+extern "C" void* __wrap_malloc(size_t size)
+{
+    void* p = __real_malloc(size);
+    AllocLog("malloc", size, __builtin_return_address(0), p);
+    return p;
+}
+extern "C" void* __wrap__Znwj(size_t size)
+{
+    void* p = __real__Znwj(size);
+    AllocLog("new", size, __builtin_return_address(0), p);
+    return p;
+}
+extern "C" void* __wrap__Znaj(size_t size)
+{
+    void* p = __real__Znaj(size);
+    AllocLog("new[]", size, __builtin_return_address(0), p);
+    return p;
+}
