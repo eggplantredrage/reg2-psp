@@ -305,6 +305,7 @@ void ChangeSetting(NetUi* pUi, int row, int dir)
             break;
         case kRowSpeed:
             pUi->SetSetting(5, (g.mGameSpeed + 3 + dir) % 3);
+            gRegistry.Set_Network_Setting("port_speed_set", 1);
             break;
         case kRowBots:
             SetBotCount(PortBots::Count() + dir);
@@ -459,7 +460,16 @@ int Run(NetUi* pUi)
     gNetPlay.Set24(reinterpret_cast<int>(OnSettings), reinterpret_cast<int>(pUi));
     gNetPlay.Set27SavePlayerName(reinterpret_cast<int>(OnStart), reinterpret_cast<int>(pUi));
 
+    // The port's own mark of a speed the host picked: game_speed alone does not say, as the load writes its default.
+    const bool speedChosen = gRegistry.Network_Setting_Exists("port_speed_set");
     pUi->LoadGameSettingsFromRegistry();
+    // FAST unless the host chose otherwise: GTA2's network speeds are 20 (slow), 25 (normal, its default) and 30
+    // steps a second, and 30 is the single player game's, which a network game felt laggy beside.
+    if (!speedChosen)
+    {
+        pUi->mGameSettings.mGameSpeed = 2;
+        gRegistry.Set_Network_Setting("game_speed", 2);
+    }
     std::string name = pUi->mPlayerName;
     if (const char* p = getenv("GTA2_NET_NAME"))
     {
@@ -720,7 +730,8 @@ int Run(NetUi* pUi)
                 else if (action == 102)
                 {
                     // As NetUi's Start.
-                    fprintf(stderr, "lobby: starting %s with %d players\n", pUi->GetMapName(), (int)players.size());
+                    fprintf(stderr, "lobby: starting %s with %d players, speed %u\n", pUi->GetMapName(), (int)players.size(),
+                            (unsigned)pUi->mGameSettings.mGameSpeed);
                     gNetPlay.NetworkTick();
                     Sleep(100);
                     pUi->SetPlayNameAndSaveToRegistry(nameW, const_cast<char*>(name.c_str()));

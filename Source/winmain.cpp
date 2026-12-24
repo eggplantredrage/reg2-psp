@@ -72,6 +72,7 @@
 #if defined(GTA2_PORT_SDL)
 #include "../port/src/net_lobby.hpp"
 #include "../port/src/net_bots.hpp"
+#include "../port/src/twin_stick.hpp"
 #endif
 
 DEFINE_STATIC_GLOBAL(u8, sNetDisconnectPlayersBits, 0x6F56B8);
@@ -1435,8 +1436,16 @@ EXPORT void __stdcall do_network_and_local_inputs()
             }
 
             sCurrentNetInputs.mInputs[sNetworkPlayerIdx].mInputs = gInputRecorder.get_input_bits();
+#if defined(GTA2_PORT_SDL)
+            // MODERN controls on foot, as the turn and walk bits every machine applies the same way.
+            sCurrentNetInputs.mInputs[sNetworkPlayerIdx].mInputs =
+                PortTwinStick::NetworkStickBits(sCurrentNetInputs.mInputs[sNetworkPlayerIdx].mInputs);
+#endif
             Net_Send_Our_Inputs();
+#if !defined(GTA2_PORT)
+            // The port's frame loop draws (PortRunGameFrame): a second draw here halved the network game's speed.
             DrawAndFlip();
+#endif
             Net_Receive_Players_Inputs();
             memcpy(&sPrevNetInputs, &sCurrentNetInputs, sizeof(sPrevNetInputs));
         }
@@ -1544,10 +1553,10 @@ MATCH_FUNC(0x4DA850)
 EXPORT bool RunGameFrame()
 {
 #if defined(GTA2_PORT)
-    if (!bStartNetworkGame)
-    {
-        return PortRunGameFrame();
-    }
+    // Network games too: the original's network pacing (the next step a frame after this one began, drawn inside the
+    // input exchange) ran them at 25 frames a second on the PSP. Each machine steps when its inputs and the others'
+    // are in, so the pacing is each machine's own.
+    return PortRunGameFrame();
 #endif
     bool exit_requested = false;
     bool drew_frame = false;

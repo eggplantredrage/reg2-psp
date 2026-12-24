@@ -6,6 +6,7 @@
 #include "Ped.hpp"
 #include "Player.hpp"
 #include "char.hpp"
+#include "input_bits.hpp"
 #include "platform.hpp"
 #include "settings.hpp"
 #include "sprite.hpp"
@@ -408,6 +409,47 @@ bool port_TwinStickAims()
 bool port_DpadControls()
 {
     return PortSettings::DpadControls();
+}
+
+u32 PortTwinStick::NetworkStickBits(u32 bits)
+{
+#if defined(GTA2_PORT_SDL)
+    if (!PortSettings::TwinStick() || !gGame_0x40 || gFrontend)
+    {
+        return bits;
+    }
+    Player* pPlayer = gGame_0x40->mLocalPlayer;
+    Ped* pPed = pPlayer && !pPlayer->mDisableAllControls && pPlayer->mCameraMode == 0 ? pPlayer->mPlayerPed : NULL;
+    if (!pPed || !pPed->mGameObject || pPed->get_car())
+    {
+        return bits; // in a vehicle the stick steers as it does alone
+    }
+    f32 mx, my, ax, ay;
+    port_TwinStickInput(&mx, &my, &ax, &ay);
+    if (mx * mx + my * my < 0.04f)
+    {
+        return bits;
+    }
+    // The stick's arrows (CLASSIC's reading of it, as port_TwinStick() is 0 with more than one player) give way.
+    bits &= ~(u32)(input_bit::Forward | input_bit::Backward | input_bit::Left | input_bit::Right);
+    const s32 move = WorldAngle(mx, my);
+    const s32 diff = Diff(move, pPed->mGameObject->mRotation.rValue);
+    // A step turns up to 48 once turning has built up: within 30 of the way it would swing past and back.
+    if (diff > 30)
+    {
+        bits |= input_bit::Left; // the original's left turns the angle up
+    }
+    else if (diff < -30)
+    {
+        bits |= input_bit::Right;
+    }
+    // Walks while it turns, unless the way is behind.
+    if (diff < 360 && diff > -360)
+    {
+        bits |= input_bit::Forward;
+    }
+#endif
+    return bits;
 }
 
 int port_TwinStick()

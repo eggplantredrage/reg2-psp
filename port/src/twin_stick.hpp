@@ -35,4 +35,8 @@ void DrawReticle();
 void AimCamera(Camera* pCamera, Ped* pPed, Fix16& x, Fix16& y);
 // The aim camera's look-ahead is on the view (gone back to 0 once it is off).
 bool Looking();
+// Network games, CONTROLS MODERN on foot: the stick's screen direction as the original's turn and forward bits,
+// from the player's facing. The twin stick's own walk moves the ped from this machine's stick, which the others
+// never see (they apply the input bits only); these bits they apply as this machine does, in step.
+u32 NetworkStickBits(u32 bits);
 } // namespace PortTwinStick
