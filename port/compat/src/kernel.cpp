@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <objbase.h>
 #include <shellapi.h>
+#include <dplay.h>
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -48,6 +49,8 @@ unsigned long long port_GameTicksNs()
 {
     return (sSuspended ? sSuspendStart : SDL_GetTicksNS()) - sSuspendedNs;
 }
+
+HRESULT port_CreateDirectPlay(REFIID riid, LPVOID* ppv);
 
 extern "C" {
 
@@ -121,9 +124,13 @@ void WINAPI CoUninitialize()
 {
 }
 
-// Only DirectPlay is created through COM, and the port has no network play.
-HRESULT WINAPI CoCreateInstance(REFCLSID, LPUNKNOWN, DWORD, REFIID, LPVOID* ppv)
+// Only DirectPlay is created through COM: the port's (dplay_port.cpp).
+HRESULT WINAPI CoCreateInstance(REFCLSID clsid, LPUNKNOWN, DWORD, REFIID riid, LPVOID* ppv)
 {
+    if (clsid == CLSID_DirectPlay)
+    {
+        return port_CreateDirectPlay(riid, ppv);
+    }
     *ppv = NULL;
     return REGDB_E_CLASSNOTREG;
 }

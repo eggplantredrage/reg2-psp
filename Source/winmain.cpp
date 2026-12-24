@@ -69,6 +69,9 @@
 #include "../port/src/sound_job.hpp"
 #include "../port/src/prof.hpp"
 #endif
+#if defined(GTA2_PORT_SDL)
+#include "../port/src/net_lobby.hpp"
+#endif
 
 DEFINE_STATIC_GLOBAL(u8, sNetDisconnectPlayersBits, 0x6F56B8);
 DEFINE_STATIC_GLOBAL(u32, sNetworkPlayerIdx, 0x6F56C8);
@@ -2602,6 +2605,18 @@ EXPORT bool __stdcall Start_NetworkGame(HINSTANCE hInstance)
 {
     bool bRet = true;
     gGameSession.init();
+#if defined(GTA2_PORT_SDL)
+    // The port's lobby (port/src/net_lobby.cpp): the connection first, where the GTA2 Manager wrote it.
+    if (!bStartNetworkGame && PortLobby::Requested())
+    {
+        bStartNetworkGame = 1;
+    }
+    if (bStartNetworkGame && !PortLobby::ChooseConnection())
+    {
+        bStartNetworkGame = 0;
+        return true;
+    }
+#endif
     if (bStartNetworkGame)
     {
         HKEY hKey;
@@ -2665,6 +2680,14 @@ EXPORT bool __stdcall Start_NetworkGame(HINSTANCE hInstance)
 
         if (!networkUi.ShowNetworkUiBlocking(hInstance))
         {
+#if defined(GTA2_PORT_SDL)
+            if (PortLobby::BackToSinglePlayer())
+            {
+                gNetPlay.Disconnect();
+                bStartNetworkGame = 0;
+                return true;
+            }
+#endif
             return false;
         }
 

@@ -90,7 +90,8 @@ if(GTA2_PSP_LTO)
 endif()
 
 target_link_libraries(gta2 PRIVATE SDL3::SDL3-static
-    pspdebug pspctrl psppower pspgu pspge pspdisplay psputility psprtc pspaudio pspvfpu pthread m)
+    pspdebug pspctrl psppower pspgu pspge pspdisplay psputility psprtc pspaudio pspvfpu
+    pspnet pspnet_inet pspnet_apctl pspnet_adhoc pspnet_adhocctl pthread m)
 target_link_options(gta2 PRIVATE -Wl,-Map,gta2.map)
 
 # The XMB's title, art and sound, if present in GTA2_PSP_XMB_DIR: ICON0.PNG (144x80), PIC1.PNG (480x272, the

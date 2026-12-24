@@ -52,6 +52,9 @@ void port_RegisterDll(const char* name, const PortExport* pExports, int count)
     Dlls()[BaseName(name)] = Dll{pExports, count};
 }
 
+HRESULT port_CreateDirectPlay(REFIID riid, LPVOID* ppv);
+HRESULT port_CreateDirectPlayLobby(LPDIRECTPLAYLOBBY* ppLobby);
+
 extern "C" {
 
 HMODULE WINAPI LoadLibraryA(LPCSTR name)
@@ -94,17 +97,15 @@ BOOL WINAPI FreeLibrary(HMODULE)
     return TRUE;
 }
 
-// The port has no network play: DirectPlay cannot be created.
+// The port's DirectPlay (dplay_port.cpp).
 HRESULT WINAPI DirectPlayCreate(LPGUID, LPDIRECTPLAY* pp, IUnknown*)
 {
-    *pp = NULL;
-    return DPERR_UNAVAILABLE;
+    return port_CreateDirectPlay(IID_IDirectPlay, reinterpret_cast<LPVOID*>(pp));
 }
 
 HRESULT WINAPI DirectPlayLobbyCreateW(LPGUID, LPDIRECTPLAYLOBBY* pp, IUnknown*, LPVOID, DWORD)
 {
-    *pp = NULL;
-    return DPERR_UNAVAILABLE;
+    return port_CreateDirectPlayLobby(pp);
 }
 
 } // extern "C"

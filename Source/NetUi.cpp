@@ -1,4 +1,7 @@
 #include "NetUi.hpp"
+#if defined(GTA2_PORT_SDL)
+#include "../port/src/net_lobby.hpp"
+#endif
 #include "Frontend.hpp"
 #include "Globals.hpp"
 #include "NetPlay.hpp"
@@ -1058,6 +1061,11 @@ NetUi::~NetUi()
 MATCH_FUNC(0x519bd0)
 s32 NetUi::ShowNetworkUiBlocking(HINSTANCE hInstance)
 {
+#if defined(GTA2_PORT_SDL)
+    // The port has no dialogs: its own lobby (port/src/net_lobby.cpp) does what this one's controls do.
+    mhInstance = hInstance;
+    return PortLobby::Run(this);
+#endif
     mhInstance = hInstance;
     gNetPlay.Set15(reinterpret_cast<int>(NetUi::cb_FillSessionList), this);
     gNetPlay.Set6(reinterpret_cast<void*>(NetUi::cb_AddPlayerToList), static_cast<void*>(this));

@@ -1006,7 +1006,12 @@ s32 NetPlay::DecodeReceivedPacket(s32 pPacket, u32 packetLen)
             pBytes[0] = packet_type::DataPacket_1;
             pBytes[1] = copy[1];
             pBytes[2] = pMsg[1] + 2;
+#if defined(_M_IX86) || defined(__i386__)
             *reinterpret_cast<s32*>(pPayload) = -1;
+#else
+            // The payload is at an odd offset: MIPS and ARM take no unaligned word store.
+            memset(pPayload, 0xFF, 4);
+#endif
             if (bDo_sync_check)
             {
                 memcpy(pPayload + 4, &copy[2], packetLen - 2);
@@ -1151,7 +1156,13 @@ void NetPlay::MakeSendData(Packet_SubType_3* pPacket, s32* pData, u32* pDataLen)
                     case packet_subtype::PlayerInputs_3: // In-Game data?
                     {
                         s32 idx = GetPlayerIdx();
+#if defined(_M_IX86) || defined(__i386__)
                         if (SeqDiff(pPacket->mSeq, sLastPlayerInputSeq[idx]) == 1 && sLastPlayerInputs[idx] == *static_cast<s32*>(pPacket->mData))
+#else
+                        s32 inputs;
+                        memcpy(&inputs, pPacket->mData, sizeof(inputs)); // may be unaligned
+                        if (SeqDiff(pPacket->mSeq, sLastPlayerInputSeq[idx]) == 1 && sLastPlayerInputs[idx] == inputs)
+#endif
                         {
                             sLastPlayerInputSeq[idx] = pPacket->mSeq;
                             pBuffer[0] = pkt_data_type::PlayerTickOnly_9;
@@ -1159,7 +1170,11 @@ void NetPlay::MakeSendData(Packet_SubType_3* pPacket, s32* pData, u32* pDataLen)
                             *pDataLen = 2;
                             if (bDo_sync_check)
                             {
+#if defined(_M_IX86) || defined(__i386__)
                                 *reinterpret_cast<s32*>(pBuffer + 2) = reinterpret_cast<s32*>(pPacket->mData)[1];
+#else
+                                memcpy(pBuffer + 2, static_cast<u8*>(pPacket->mData) + 4, 4);
+#endif
                                 *pDataLen += 4;
                             }
                         }
@@ -1172,7 +1187,11 @@ void NetPlay::MakeSendData(Packet_SubType_3* pPacket, s32* pData, u32* pDataLen)
                             idx = GetPlayerIdx();
                             if (SeqDiff(pPacket->mSeq, sLastPlayerInputSeq[idx]) == 1)
                             {
+#if defined(_M_IX86) || defined(__i386__)
                                 sLastPlayerInputs[idx] = *static_cast<s32*>(pPacket->mData);
+#else
+                                memcpy(&sLastPlayerInputs[idx], pPacket->mData, 4);
+#endif
                                 sLastPlayerInputSeq[GetPlayerIdx()] = pPacket->mSeq;
                             }
                         }
@@ -2187,6 +2206,15 @@ bool NetPlay::ReceiveGameMessage(Network_Buffer* pOut, s32* pPlayerIdx, u32* pac
                     bGotMessage = true;
                     pOut->mLen = reinterpret_cast<u8*>(pData)[4];
                     pOut->mData = reinterpret_cast<u8*>(pData) + 5;
+#if !defined(_M_IX86) && !defined(__i386__)
+                    {
+                        // The payload is at an odd offset and is read as words (ResolvePlayerInput, the game's
+                        // inputs): MIPS and ARM fault on that, so it is read from an aligned copy.
+                        static u32 sAlignedPayload[256 / 4];
+                        memcpy(sAlignedPayload, pOut->mData, pOut->mLen);
+                        pOut->mData = sAlignedPayload;
+                    }
+#endif
                     if (*packet_subtype == packet_subtype::PlayerInputs_3)
                     {
                         s32 diff = SeqDiff(reinterpret_cast<u8*>(pData)[1], mN2.mPacketGameTick[*pPlayerIdx]);
