@@ -1688,7 +1688,11 @@ void Frontend::UpdateMenuScreen()
     {
         if (mCurrentPageIdx == MENUPAGE_START_MENU)
         {
+#if defined(GTA2_PORT)
+            switch (PortOptionsMenu::StartMenuScreenIdx(pMenuPage->mCurrentOptionIdx))
+#else
             switch (pMenuPage->mCurrentOptionIdx)
+#endif
             {
                 case 0:
                     mMenuScreen = Play_1;

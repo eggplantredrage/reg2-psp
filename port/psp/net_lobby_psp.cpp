@@ -6,8 +6,12 @@
 #include <pspdisplay.h>
 #include <pspkernel.h>
 #include <psputility.h>
+#include <psploadexec.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+extern const char* port_gArgv0; // compat/src/main.cpp
 
 namespace PortLobbyView
 {
@@ -34,8 +38,7 @@ bool Begin()
     if (!sBegun)
     {
         pspDebugScreenInit();
-        sceCtrlSetSamplingCycle(0);
-        sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
+        // The sampling mode stays SDL's (analog): set to digital, the game's stick reads centred from then on.
         SceCtrlData pad;
         sceCtrlPeekBufferPositive(&pad, 1);
         sLastButtons = pad.Buttons; // a button still held from the XMB is not a press
@@ -149,9 +152,7 @@ bool StartupRequest()
     if (!sBootChecked)
     {
         sBootChecked = true;
-        sceCtrlSetSamplingCycle(0);
-        sceCtrlSetSamplingMode(PSP_CTRL_MODE_DIGITAL);
-        SceCtrlData pad;
+        SceCtrlData pad; // read in SDL's sampling mode, left as it is (see Begin)
         sceCtrlPeekBufferPositive(&pad, 1);
         sBootRequest = (pad.Buttons & PSP_CTRL_SELECT) != 0;
     }
@@ -190,5 +191,28 @@ std::vector<Connection> Connections()
 void Wait()
 {
     sceDisplayWaitVblankStart();
+}
+
+bool Restart(const char* pArgs)
+{
+    // The EBOOT again (argv[0] is its path), its arguments as the new argv: the path, then pArgs.
+    char path[256];
+    snprintf(path, sizeof(path), "%s", port_gArgv0 && *port_gArgv0 ? port_gArgv0 : "ms0:/PSP/GAME/reG2/EBOOT.PBP");
+    char args[320];
+    const int pathLen = (int)strlen(path) + 1;
+    const int argLen = (int)strlen(pArgs) + 1;
+    if (pathLen + argLen > (int)sizeof(args))
+    {
+        return false;
+    }
+    memcpy(args, path, pathLen);
+    memcpy(args + pathLen, pArgs, argLen);
+    struct SceKernelLoadExecParam param;
+    memset(&param, 0, sizeof(param));
+    param.size = sizeof(param);
+    param.args = pathLen + argLen;
+    param.argp = args;
+    param.key = NULL;
+    return sceKernelLoadExec(path, &param) >= 0;
 }
 } // namespace PortLobbyView

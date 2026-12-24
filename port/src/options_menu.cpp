@@ -1,4 +1,5 @@
 #include "options_menu.hpp"
+#include "net_lobby.hpp"
 #include "Function.hpp"
 #include "Globals.hpp"
 #include "SoundObject.hpp"
@@ -150,11 +151,41 @@ void Setup(Frontend* pFrontend)
     PortSettings::ApplyRenderOptions();
 
     // The start menu's "Options" opened GTA2 Manager.
-    pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mOptionsArray[1].mMenuPageTarget = kMenuPage;
+    MenuPage* pStart = &pFrontend->mMenuPagesArray[MENUPAGE_START_MENU];
+    pStart->mOptionsArray[1].mMenuPageTarget = kMenuPage;
+
+#if defined(GTA2_PORT_SDL) && !defined(__3DS__)
+    // MULTIPLAYER under OPTIONS, QUIT moved down a line (its target, 9, goes with it).
+    pStart->mOptionsArray[3] = pStart->mOptionsArray[2];
+    pStart->mOptionsArray[3].mYPos += 20;
+    pStart->mOptionStates[3] = pStart->mOptionStates[2];
+    pStart->mOptionStates[3].mUnused2 += 20;
+    pStart->mOptionsArray[2].mMenuPageTarget = MENUPAGE_START_MENU; // the restart happens in Update
+    wcsncpy(pStart->mOptionsArray[2].mOptionNameStr, L"MULTIPLAYER", 0x32u);
+    pStart->mNumberOfOptions = 4;
+#endif
+}
+
+int StartMenuScreenIdx(int option)
+{
+    // The start menu's backgrounds by option, with MULTIPLAYER (2) on PLAY's and QUIT (3) on its own.
+#if defined(GTA2_PORT_SDL) && !defined(__3DS__)
+    return option == 2 ? 0 : option == 3 ? 2 : option;
+#else
+    return option;
+#endif
 }
 
 bool Update(Frontend* pFrontend)
 {
+#if defined(GTA2_PORT_SDL) && !defined(__3DS__)
+    // MULTIPLAYER: network games start before the frontend (Start_NetworkGame), so the game starts again with -N.
+    if (pFrontend->mCurrentPageIdx == MENUPAGE_START_MENU && pFrontend->mReturnPressed &&
+        pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mCurrentOptionIdx == 2)
+    {
+        PortLobby::RestartIntoMultiplayer();
+    }
+#endif
     if (pFrontend->mCurrentPageIdx != kMenuPage)
     {
         if (sShown)

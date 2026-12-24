@@ -15,6 +15,9 @@ void Setup(Frontend* pFrontend);
 // Input and state of the menu's page; false when another page is current.
 bool Update(Frontend* pFrontend);
 
+// The start menu's background for an option, as the original numbered them (0 PLAY, 1 OPTIONS, 2 QUIT).
+int StartMenuScreenIdx(int option);
+
 // After the frontend drew the page.
 void Draw(Frontend* pFrontend);
 

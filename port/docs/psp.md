@@ -146,7 +146,7 @@ stick). START and SELECT as on the 3DS.
 ## Multiplayer
 
 GTA2's network game (`NetPlay`: DirectPlay 3, the players' inputs in lockstep) on the port's own DirectPlay, with a
-lobby in place of the Windows dialog. Hold SELECT while the game starts (or `GTA2_NET=1`) for the multiplayer menu;
+lobby in place of the Windows dialog. MULTIPLAYER in the start menu (it starts the game again with `-N`: network games are set up before the frontend), SELECT held while the game starts, or `GTA2_NET=1`;
 the connection comes first:
 
 - **Ad hoc**: PSP to PSP, no router (PDP datagrams in an ad hoc group named GTA2).

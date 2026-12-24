@@ -67,8 +67,12 @@ __attribute__((constructor(101))) static void EnterGameFolderAtStart(int argc, c
 }
 #endif
 
+// The program's path, for a restart into the multiplayer lobby (port/src/net_lobby.cpp).
+const char* port_gArgv0 = "";
+
 int main(int argc, char** argv)
 {
+    port_gArgv0 = argc > 0 && argv[0] ? argv[0] : "";
     // Wine drops SDL_* variables before a Windows program sees them.
     if (const char* driver = getenv("GTA2_AUDIO_DRIVER"))
     {

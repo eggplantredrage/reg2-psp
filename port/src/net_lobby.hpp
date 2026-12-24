@@ -19,6 +19,9 @@ bool ChooseConnection();
 int Run(NetUi* pUi);
 // After Run gave 0: back to the single player game rather than quitting.
 bool BackToSinglePlayer();
+// The frontend's MULTIPLAYER: the game started again with -N, as network games start before the frontend. Does not
+// return if it worked.
+void RestartIntoMultiplayer();
 } // namespace PortLobby
 
 // What each platform provides: a screen of text lines and the buttons.
@@ -62,4 +65,6 @@ struct Connection
 std::vector<Connection> Connections();
 // Waits about a frame.
 void Wait();
+// Starts this program again with these arguments in place of the running one; false if it could not.
+bool Restart(const char* pArgs);
 } // namespace PortLobbyView

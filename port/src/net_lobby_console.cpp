@@ -13,6 +13,8 @@
 #include <sys/select.h>
 #endif
 
+extern const char* port_gArgv0; // compat/src/main.cpp
+
 namespace PortLobbyView
 {
 namespace
@@ -158,6 +160,18 @@ void Wait()
 {
 #ifndef LOBBY_NO_TERMINAL
     usleep(16000);
+#endif
+}
+
+bool Restart(const char* pArgs)
+{
+#ifdef LOBBY_NO_TERMINAL
+    (void)pArgs;
+    return false;
+#else
+    char* argv[] = {const_cast<char*>(port_gArgv0), const_cast<char*>(pArgs), NULL};
+    execv("/proc/self/exe", argv);
+    return false;
 #endif
 }
 } // namespace PortLobbyView
