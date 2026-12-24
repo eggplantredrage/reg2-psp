@@ -58,7 +58,23 @@ add_compile_definitions(_CRT_SECURE_NO_WARNINGS _CRT_NON_CONFORMING_SWPRINTFS GT
 
 find_package(SDL3 REQUIRED CONFIG)
 
-add_executable(gta2 ${lib_src} ${ROOT}/test.cpp ${ROOT}/StdAfx.cpp ${ROOT}/Source/3rdParty/bink.cpp ${port_src} ${psp_src})
+# The minimap (minimap_psp.cpp): the 3DS's reading of the game's state and its city signature, and frame J's art
+# (port/docs/minimap/assets, drawn from code, no game pixel) as C arrays.
+set(minimap_shared ${PORT}/3ds/minimap_game.cpp ${PORT}/3ds/hud_theme.cpp)
+set(minimap_assets ${PORT}/docs/minimap/assets)
+set(minimap_png MinimapFrame=${minimap_assets}/frames/J_police_scanner/frame_2x.png
+    MinimapGlass=${minimap_assets}/frames/J_police_scanner/glass_2x.png
+    MinimapLampGang=${minimap_assets}/frames/J_police_scanner/lamp_gang_2x.png
+    MinimapLampHostile=${minimap_assets}/frames/J_police_scanner/lamp_hostile_2x.png
+    MinimapArrow=${minimap_assets}/markers/player_arrow_2x.png)
+string(REGEX REPLACE "[A-Za-z]+=" "" minimap_png_files "${minimap_png}")
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+add_custom_command(OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/minimap_assets.h
+    COMMAND ${Python3_EXECUTABLE} ${PORT}/3ds/embed_png.py ${CMAKE_CURRENT_BINARY_DIR}/minimap_assets.h ${minimap_png}
+    DEPENDS ${PORT}/3ds/embed_png.py ${minimap_png_files} VERBATIM)
+
+add_executable(gta2 ${lib_src} ${ROOT}/test.cpp ${ROOT}/StdAfx.cpp ${ROOT}/Source/3rdParty/bink.cpp ${port_src} ${psp_src}
+    ${minimap_shared} ${CMAKE_CURRENT_BINARY_DIR}/minimap_assets.h)
 set_source_files_properties(${PORT}/compat/src/miles.cpp ${PORT}/compat/src/miles3d.cpp PROPERTIES COMPILE_DEFINITIONS BUILD_MSS)
 set_source_files_properties(${ROOT}/Source/3rdParty/bink.cpp PROPERTIES COMPILE_DEFINITIONS BUILD_BINK)
 # Every file sees compat's Win32 headers through the prelude, with the game's 2-byte wchar_t (PadButtonName's names

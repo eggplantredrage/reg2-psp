@@ -76,6 +76,7 @@ log, unbuffered so it survives a crash) and reads `gta2_env.txt` (`KEY=VALUE` li
 | `GTA2_PSP_CIRCLE_SELECT=1` | Circle selects in menus and cross goes back, the Japanese way. |
 | `GTA2_LOOP_STATS=1` | Steps and frames per second, and their times, in the log; and every 5 seconds the heap in use, its peak, the textures' memory, evictions and the system's free memory. |
 | `GTA2_PSP_TRACE=1` | The start-up trace (each GE set-up step, each draw of the first frames, the audio device's opening) kept on past the third frame. It is always on until then, so a crash at start shows its last step. |
+| `GTA2_PSP_MINIMAP=0` | No minimap. |
 | `GTA2_PSP_TESTPATTERN=1` | A test card over each frame (vertex colours, the three texture formats, alpha test, blending, perspective, scissor): checks the GE path without the game's data. |
 
 ## Layout: shared and PSP-only
@@ -118,6 +119,21 @@ Seams in shared files, each next to the 3DS's:
   buffer and drawn in 256-wide strips, each a texture window into it.
 - Two RGB565 framebuffers in VRAM, dithered; no depth buffer (the game draws back to front). About 1.4 MB of VRAM is
   left for a texture cache.
+
+## The minimap
+
+`port/psp/minimap_psp.cpp`: north up, in the bottom left corner over the world, raised clear of the pager's portrait
+and the brief; hidden in the frontend and while the pause menu is open. What it shows comes from
+`port/3ds/minimap_game.cpp` and the city signature from `port/3ds/hud_theme.cpp`, shared with the 3DS:
+
+- the ground: each block's lid colour, lighter when taller, built once per city into a 256x256 texture (one texel a
+  block), about 35 blocks across;
+- the territories' borders in their gang's colour, the one the player is in tinted (built again when it changes);
+- mission phones as their pip, the info phone and the other gangs' territories as the gang's icon (the game's own HUD
+  sprites), save points as a cross; off the window, on its edge towards them;
+- the player's arrow, turned with the player;
+- frame J of `port/docs/minimap` (drawn from code, no game pixel) at 150 logical pixels (85 on the screen), its glass
+  over the map, its gang lamp in the territory's colour and its other lamp red where that gang hates the player.
 
 ## Controls
 

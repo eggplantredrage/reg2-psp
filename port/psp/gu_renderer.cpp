@@ -10,6 +10,7 @@
 // - Draws are batched while texture, state and scissor stay the same, into the display list's own memory.
 #include "gu_renderer.hpp"
 #include "gu_context.hpp"
+#include "minimap_psp.hpp"
 #include <malloc.h>
 #include "psp_types.hpp"
 #include <pspgu.h>
@@ -556,6 +557,7 @@ void GuRenderer::Shutdown()
     {
         return;
     }
+    PspMinimap::Shutdown(*this);
     if (p->mInFrame)
     {
         sceGuFinish();
@@ -781,6 +783,7 @@ void GuRenderer::Present(s32, s32)
     {
         return;
     }
+    PspMinimap::Draw(*this);
     static const bool sTestPattern = getenv("GTA2_PSP_TESTPATTERN") && strcmp(getenv("GTA2_PSP_TESTPATTERN"), "1") == 0;
     if (sTestPattern)
     {
