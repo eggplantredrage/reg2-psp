@@ -122,8 +122,9 @@ Seams in shared files, each next to the 3DS's:
 
 ## The minimap
 
-`port/psp/minimap_psp.cpp`: north up, in the bottom left corner over the world, raised clear of the pager's portrait
-and the brief; hidden in the frontend and while the pause menu is open. What it shows comes from
+`port/psp/minimap_psp.cpp`: north up, in the bottom left corner over the world; while a brief shows (a character's
+portrait and lines, there too) it steps up above it and back down after (`minimap_hud_psp.cpp` reads the brief's top);
+hidden in the frontend and while the pause menu is open. What it shows comes from
 `port/3ds/minimap_game.cpp` and the city signature from `port/3ds/hud_theme.cpp`, shared with the 3DS:
 
 - the ground: each block's lid colour, lighter when taller, built once per city into a 256x256 texture (one texel a

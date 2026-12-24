@@ -12,6 +12,9 @@
 #include <string.h>
 #include <vector>
 
+// minimap_hud_psp.cpp: the brief's top in the HUD's 480 lines, 480 without one.
+int PspMinimap_BriefTop();
+
 namespace
 {
 using MinimapGame::kMapSize;
@@ -24,10 +27,10 @@ const f32 kGangLampX = 90.0f, kGangLampY = 4.0f;
 const f32 kHostileLampX = 220.0f - 22.0f, kHostileLampY = 8.0f;
 
 // On the screen: the frame's size and place in logical pixels (846x480 in the game, 0.57 of them on the PSP's
-// screen: 150 is 85 screen pixels), clear of the pager's portrait and the brief under it; the map's scale.
+// screen: 150 is 85 screen pixels), near the bottom of the screen; the map's scale.
 const f32 kSize = 150.0f;
 const f32 kLeft = 10.0f;
-const f32 kBottomMargin = 84.0f;
+const f32 kBottomMargin = 10.0f;
 const f32 kPxPerBlock = 3.5f;
 const f32 kEdgeMargin = 5.0f;
 
@@ -39,6 +42,7 @@ struct Sprite
 
 bool sDisabled;
 u32 sCity;
+f32 sRaise; // how far the frame stands raised over a brief, eased towards its target
 bool sMapOk;
 s32 sMapGang = -1;
 u8 sMapArrows[MinimapGame::kMaxGangs];
@@ -268,7 +272,16 @@ void Draw(GuRenderer& r)
     }
 
     const f32 scale = kSize / kArt;
-    const f32 fx0 = kLeft, fy0 = r.LogicalHeight() - kBottomMargin - kSize;
+    // While a brief shows at the bottom left, the frame steps up above it, eased over a few frames.
+    const f32 low = r.LogicalHeight() - kBottomMargin - kSize;
+    const f32 briefTop = (f32)PspMinimap_BriefTop() * r.LogicalHeight() / 480.0f;
+    const f32 target = low + kSize > briefTop - 6.0f ? low + kSize - (briefTop - 6.0f) : 0.0f;
+    sRaise += (target - sRaise) * 0.25f;
+    if (sRaise < 0.5f && target == 0.0f)
+    {
+        sRaise = 0.0f;
+    }
+    const f32 fx0 = kLeft, fy0 = low - sRaise;
     const f32 hx0 = fx0 + kHole0 * scale, hy0 = fy0 + kHole0 * scale, hx1 = fx0 + kHole1 * scale, hy1 = fy0 + kHole1 * scale;
     const f32 cx = (hx0 + hx1) * 0.5f, cy = (hy0 + hy1) * 0.5f;
     // Quarter block (0, 0) lands on (ox, oy), k logical pixels per quarter block.
