@@ -1,6 +1,7 @@
 #include "twin_stick.hpp"
 #include "Camera.hpp"
 #include "Car.hpp"
+#include "Char_Pool.hpp"
 #include "Frontend.hpp"
 #include "Game.hpp"
 #include "Ped.hpp"
@@ -387,7 +388,12 @@ bool Looking()
 static Ped* LocalPed()
 {
     Player* pPlayer = gGame_0x40 && !gFrontend ? gGame_0x40->mLocalPlayer : NULL;
-    return pPlayer && !pPlayer->mDisableAllControls && pPlayer->mCameraMode == 0 ? pPlayer->mPlayerPed : NULL;
+    if (!pPlayer || pPlayer->mDisableAllControls || pPlayer->mCameraMode != 0 || pPlayer->mWastedOrBusted)
+    {
+        return NULL; // wasted, the ped is freed and its pointer left behind until the player comes back
+    }
+    Ped* pPed = pPlayer->mPlayerPed;
+    return pPed && gPedManager && gPedManager->PedById(pPed->mId) == pPed ? pPed : NULL;
 }
 
 // For the pad's buttons (R and L drive): every machine sees those as input bits.
@@ -425,6 +431,8 @@ bool port_DpadControls()
     return PortSettings::DpadControls();
 }
 
+static Ped* LocalPed();
+
 u32 PortTwinStick::NetworkStickBits(u32 bits)
 {
 #if defined(GTA2_PORT_SDL)
@@ -432,8 +440,7 @@ u32 PortTwinStick::NetworkStickBits(u32 bits)
     {
         return bits;
     }
-    Player* pPlayer = gGame_0x40->mLocalPlayer;
-    Ped* pPed = pPlayer && !pPlayer->mDisableAllControls && pPlayer->mCameraMode == 0 ? pPlayer->mPlayerPed : NULL;
+    Ped* pPed = LocalPed();
     if (!pPed || !pPed->mGameObject || pPed->get_car())
     {
         return bits; // in a vehicle the stick steers as it does alone

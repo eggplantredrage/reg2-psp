@@ -6,6 +6,8 @@
 #include "NetPlay.hpp"
 #include "Ped.hpp"
 #include "Player.hpp"
+#include "Char_Pool.hpp"
+#include "enums.hpp"
 #include "input_bits.hpp"
 #include "network_data.hpp"
 #include <math.h>
@@ -80,15 +82,21 @@ int Diff(int want, int have)
     return d;
 }
 
+// A player's ped, alive: none while wasted or busted, as the dead ped is freed while the player waits to come back
+// (its pointer left behind, and what it points to reused).
 Ped* PedOf(int slot)
 {
-    Player* p = gGame_0x40 ? gGame_0x40->GetPlayer((u8)slot) : NULL;
-    if (!p || !p->GetInUse())
+    Player* p = gGame_0x40 && slot >= 0 && slot < MAX_PLAYERS ? gGame_0x40->GetPlayer((u8)slot) : NULL;
+    if (!p || !p->GetInUse() || p->mWastedOrBusted)
     {
         return NULL;
     }
     Ped* ped = p->GetPlayerPed();
-    return ped && ped->get_health() > 0 ? ped : NULL;
+    if (!ped || !gPedManager || gPedManager->PedById(ped->mId) != ped)
+    {
+        return NULL;
+    }
+    return ped->GetPedState() != ped_state_1::dead_9 && ped->get_health() > 0 && (ped->mGameObject || ped->get_car()) ? ped : NULL;
 }
 
 u32 Think(int slot)
@@ -470,6 +478,29 @@ u32 SlotMask()
 u32 FillInputs(Network_PlayerInputs* pInputs, u32 localSlot)
 {
     const u32 mask = sIds.empty() ? 0 : SlotMask();
+    // GTA2_TEST_KILL=tick: a tick into the game, the first bot dies as if the local player had shot it (tests).
+    static const int sKillAt = getenv("GTA2_TEST_KILL") ? atoi(getenv("GTA2_TEST_KILL")) : -1;
+    static int sTicks;
+    if (sKillAt >= 0 && ++sTicks == sKillAt)
+    {
+        // GTA2_TEST_KILL_ME=1: the other way round, the local player killed by the first bot.
+        const bool meDies = getenv("GTA2_TEST_KILL_ME") != NULL;
+        Ped* me = PedOf((int)localSlot);
+        for (int i = 0; i < MAX_PLAYERS && me; i++)
+        {
+            Ped* bot = (mask & (1u << i)) ? PedOf(i) : NULL;
+            if (bot)
+            {
+                Ped* victim = meDies ? me : bot;
+                fprintf(stderr, "test: %s killed\n", meDies ? "the local player" : "a bot");
+                victim->mKillerId = meDies ? bot->mId : me->mId;
+                victim->mDeathCause = 1;
+                victim->mKillerIdTimer = 50;
+                victim->TakeDamage(200);
+                break;
+            }
+        }
+    }
     for (int i = 0; i < MAX_PLAYERS; i++)
     {
         if (mask & (1u << i))
