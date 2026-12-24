@@ -4,6 +4,13 @@ unit delimiter, no B-frames) in a PSMF (.PMF) file laid out like Sony's ICON1.PM
 then 2048-byte MPEG-2 program stream packs (pack header, video PES 0xE0; the first pack also has the system header
 and the private stream 2 table of the first access units' sizes; padding stream 0xBE to fill the last pack).
 
+The stream should look like Sony's too (the XMB crashed on one with x264's defaults): Main profile level 2.1, one
+reference frame, no weighted prediction, HRD timing SEI on every frame, and no x264 settings SEI. For example:
+  ffmpeg -i in -an -vf scale=144:80,fps=30000/1001,format=yuvj420p -c:v libx264 -profile:v main -level 2.1 \
+    -b:v 165k -maxrate 384k -bufsize 768k -x264-params bframes=0:ref=1:weightp=0:aud=1:keyint=48:scenecut=0:\
+    repeat-headers=1:nal-hrd=vbr:force-cfr=1:8x8dct=0 -f h264 icon.h264
+then this drops the settings SEI (NAL type 6 with payload type 5) before muxing.
+
 usage: mkpmf.py in.h264 out.pmf [template.pmf]
 The template (a Sony PMF of the same size) gives the header and system header bytes the encoder does not decide."""
 import struct, sys
@@ -32,6 +39,24 @@ def split_aus(es):
         raise SystemExit("the stream must start with an access unit delimiter (x264 aud=1)")
     starts.append(len(es))
     return [es[starts[k]:starts[k + 1]] for k in range(len(starts) - 1)]
+
+
+def strip_user_sei(es):
+    """Without SEI NAL units of user data (x264's settings text): Sony's streams carry only timing SEI."""
+    import re
+    starts = [m.start() for m in re.finditer(b"\x00\x00\x01", es)]
+    out = bytearray(es[:max(0, starts[0] - 1)] if starts else es)
+    for i, s in enumerate(starts):
+        b = s - 1 if s > 0 and es[s - 1] == 0 else s
+        if i + 1 < len(starts):
+            n = starts[i + 1]
+            e = n - 1 if es[n - 1] == 0 else n
+        else:
+            e = len(es)
+        if (es[s + 3] & 0x1F) == 6 and es[s + 4] == 5:
+            continue
+        out += es[b:e]
+    return bytes(out)
 
 
 def ts_bytes(prefix, t):
@@ -67,7 +92,7 @@ def au_table(sizes):
 
 
 def main():
-    es = open(sys.argv[1], "rb").read()
+    es = strip_user_sei(open(sys.argv[1], "rb").read())
     out = sys.argv[2]
     template = sys.argv[3] if len(sys.argv) > 3 else None
     aus = split_aus(es)
