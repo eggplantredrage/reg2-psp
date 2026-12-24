@@ -20,6 +20,12 @@ int Run(NetUi* pUi);
 // After Run gave 0: back to the single player game rather than quitting.
 bool BackToSinglePlayer();
 
+struct Screen;
+// The frontend's MULTIPLAYER page (port/src/options_menu.cpp), one frame at a time: the connection, then the lobby.
+// FrontendStep gives 0 to go on, 1 when the game is set up to boot, -1 when the player went back.
+void FrontendOpen();
+int FrontendStep(int key, Screen* pOut);
+
 } // namespace PortLobby
 
 // What each platform provides: a screen of text lines and the buttons.
@@ -65,3 +71,16 @@ std::vector<Connection> Connections();
 void Wait();
 
 } // namespace PortLobbyView
+
+namespace PortLobby
+{
+// What a frame shows.
+struct Screen
+{
+    std::string mTitle;
+    std::string mStatus;
+    std::string mHelp;
+    std::vector<PortLobbyView::Line> mLines;
+    int mCursor = 0;
+};
+} // namespace PortLobby

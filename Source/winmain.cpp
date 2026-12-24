@@ -2726,18 +2726,48 @@ EXPORT bool __stdcall Start_NetworkGame(HINSTANCE hInstance)
 }
 
 #if defined(GTA2_PORT_SDL)
-// The frontend's MULTIPLAYER (port/src/options_menu.cpp): what -N does before the frontend, from inside it. True
-// when a network game is set up and the frontend should boot it (InitializeGame takes bStartNetworkGame); false
-// when the player went back, the frontend carrying on as before.
-bool port_StartNetworkGameFromFrontend()
+// The frontend's MULTIPLAYER page (port/src/net_lobby.cpp): Start_NetworkGame in two halves, the lobby between them
+// drawn as a frontend page a frame at a time. This half: the session and the connection the lobby wrote, as
+// Start_NetworkGame reads them; the NetUi to keep the lobby's settings in (new: 132 KB). NULL if it failed.
+NetUi* port_NetConnect()
 {
-    bStartNetworkGame = 1;
-    if (!Start_NetworkGame(gHInstance) || !bStartNetworkGame)
+    gGameSession.init();
+    HKEY hKey;
+    gRegistry.CreateNetworkRoot(&hKey);
+    GUID protocolGuid;
+    Network_Buffer connection;
+    connection.mLen = gRegistry.Get_Binary_Size(hKey, "UseConnection");
+    connection.mData = operator new(connection.mLen);
+    const bool read = gRegistry.Get_Binary_Size(hKey, "UseProtocol") == sizeof(GUID) &&
+        gRegistry.Get_Binary(hKey, "UseProtocol", sizeof(GUID), reinterpret_cast<LPBYTE>(&protocolGuid)) &&
+        gRegistry.Get_Binary(hKey, "UseConnection", connection.mLen, static_cast<LPBYTE>(connection.mData));
+    RegCloseKey(hKey);
+    if (!read || !gNetPlay.SetProtoAndConnection(&protocolGuid, &connection) || !gNetPlay.InitializeConnection())
     {
-        bStartNetworkGame = 0;
-        return false;
+        operator delete(connection.mData);
+        return NULL;
     }
-    return true;
+    return new NetUi();
+}
+
+// The other half, once the lobby started the game: its settings, map and players into the session; the network game
+// is then booted as PLAY boots a map (InitializeGame takes bStartNetworkGame).
+void port_NetFinish(NetUi* pUi)
+{
+    pUi->CopyGameSettings(&gNetworkGameSettings);
+    char_type path[MAX_PATH];
+    wsprintfA(path, "data\\%s", pUi->GetMapName());
+    gGameSession.SetMapName(path);
+    wsprintfA(path, "data\\%s", pUi->GetMapStyName());
+    gGameSession.SetStyleName(path);
+    wsprintfA(path, "data\\%s", pUi->GetMapScrName());
+    gGameSession.SetScriptName(path);
+    gGameSession.SetMultiplayerParams(gNetworkGameSettings.mGameType,
+                                      gNetworkGameSettings.mFragLimit,
+                                      gNetPlay.GetPlayerIdx(),
+                                      gNetPlay.CountActivePlayers(),
+                                      gNetworkGameSettings.mGameTimeLimit);
+    bStartNetworkGame = 1;
 }
 
 // After a network game's results: single player again, the session closed.

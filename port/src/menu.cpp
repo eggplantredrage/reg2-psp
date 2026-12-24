@@ -1,4 +1,6 @@
 #include "menu.hpp"
+#include <ctype.h>
+#include <string>
 #include "Draw.hpp"
 #include "Frontend.hpp"
 #include "Function.hpp"
@@ -1065,6 +1067,42 @@ Result HandleMouse(f32 scale, f32 left, f32 top)
 const wchar_t* Title()
 {
     return Translate(kTitles[sPage]);
+}
+
+void DrawLobby(const PortLobby::Screen& screen)
+{
+    sScale = 1.0f;
+    sLeft = 0.0f;
+    sTop = 0.0f;
+    const s16 font = MenuFont();
+    // The frontend's fonts are capitals.
+    auto upper = [](const std::string& in, wchar_t* pOut, size_t size) {
+        size_t n = 0;
+        for (; n < in.size() && n + 1 < size; n++)
+        {
+            pOut[n] = (wchar_t)(unsigned char)toupper((unsigned char)in[n]);
+        }
+        pOut[n] = 0;
+        return pOut;
+    };
+    wchar_t text[96];
+    const f32 left = 110;
+    // Below the logo, as the options page's lines.
+    Text(upper(screen.mStatus, text, 96), left, 150, font, false, true);
+    // Thirteen lines from 178, scrolled to keep the selected one in view.
+    const int kRows = 13;
+    const f32 kStep = 19;
+    const int count = (int)screen.mLines.size();
+    int first = screen.mCursor - kRows / 2;
+    first = first > count - kRows ? count - kRows : first;
+    first = first < 0 ? 0 : first;
+    for (int i = first; i < count && i < first + kRows; i++)
+    {
+        const PortLobbyView::Line& line = screen.mLines[i];
+        const bool selected = i == screen.mCursor && line.mSelectable;
+        Text(upper(line.mText, text, 96), left, 178 + (i - first) * kStep, font, selected, line.mDim);
+    }
+    Text(upper(screen.mHelp, text, 96), left, 440, font, false, true);
 }
 
 void Draw(f32 scale, f32 left, f32 top, bool panel)

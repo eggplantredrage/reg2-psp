@@ -16,6 +16,8 @@
 EXTERN_GLOBAL(s32, bStartNetworkGame);
 
 HRESULT port_CreateDirectPlayLobby(LPDIRECTPLAYLOBBY* ppLobby);
+NetUi* port_NetConnect();           // winmain.cpp: Start_NetworkGame's first half, the connection it reads
+void port_NetFinish(NetUi* pUi);    // and its last part, the game set up from the lobby's settings
 const GUID& port_DirectPlayAdhocGuid();
 const GUID& port_DirectPlayLocalGuid();
 DWORD port_DirectPlayAddBot(const wchar_t* pName, DWORD group);
@@ -141,7 +143,7 @@ const char* GameTypeName(u32 type)
 
 const char* SpeedName(u32 speed)
 {
-    return GetNarrowText(speed == 0 ? "netui10" : speed == 1 ? "netui11" : "netui12");
+    return speed == 0 ? "slow" : speed == 1 ? "normal" : "fast";
 }
 
 std::string Num(const char* pLabel, long v)
@@ -350,6 +352,41 @@ void Tick()
 }
 } // namespace
 
+// The connection, where Start_NetworkGame (and the GTA2 Manager before it) reads it: the provider's GUID, and a
+// compound address with it (and an empty host for TCP/IP, to find games by broadcast).
+void WriteConnection(const PortLobbyView::Connection& conn)
+{
+    // As the GTA2 Manager wrote it: the provider's GUID, and a compound address with it (and an empty host for
+    // TCP/IP, to find games by broadcast).
+    sOffline = conn.mOffline;
+    const GUID sp = sOffline ? port_DirectPlayLocalGuid() : conn.mAdhoc ? port_DirectPlayAdhocGuid() : DPSPGUID_TCPIP;
+    const bool oneElement = conn.mAdhoc || sOffline;
+    LPDIRECTPLAYLOBBY pLobby = 0;
+    port_CreateDirectPlayLobby(&pLobby);
+    IDirectPlayLobby2* pLobby2 = 0;
+    pLobby->QueryInterface(IID_IDirectPlayLobby2, reinterpret_cast<void**>(&pLobby2));
+    pLobby->Release();
+    static const wchar_t kNoHost[] = L"";
+    DPCOMPOUNDADDRESSELEMENT e[2];
+    e[0].guidDataType = DPAID_ServiceProvider;
+    e[0].dwDataSize = sizeof(GUID);
+    e[0].lpData = const_cast<GUID*>(&sp);
+    e[1].guidDataType = DPAID_INetW;
+    e[1].dwDataSize = sizeof(kNoHost);
+    e[1].lpData = const_cast<wchar_t*>(kNoHost);
+    DWORD size = 0;
+    pLobby2->CreateCompoundAddress(e, oneElement ? 1 : 2, NULL, &size);
+    std::vector<BYTE> address(size);
+    pLobby2->CreateCompoundAddress(e, oneElement ? 1 : 2, address.data(), &size);
+    pLobby2->Release();
+    HKEY hKey;
+    gRegistry.CreateNetworkRoot(&hKey);
+    gRegistry.Set_Binary(hKey, "UseProtocol", reinterpret_cast<const BYTE*>(&sp), sizeof(GUID));
+    gRegistry.Set_Binary(hKey, "UseConnection", address.data(), size);
+    RegCloseKey(hKey);
+    fprintf(stderr, "lobby: connection %s\n", conn.mName);
+}
+
 bool Requested()
 {
     if (const char* p = getenv("GTA2_NET"))
@@ -414,43 +451,45 @@ bool ChooseConnection()
                 break;
         }
     }
-    // As the GTA2 Manager wrote it: the provider's GUID, and a compound address with it (and an empty host for
-    // TCP/IP, to find games by broadcast).
-    sOffline = conns[choice].mOffline;
-    const GUID sp = sOffline ? port_DirectPlayLocalGuid() : conns[choice].mAdhoc ? port_DirectPlayAdhocGuid() : DPSPGUID_TCPIP;
-    const bool oneElement = conns[choice].mAdhoc || sOffline;
-    LPDIRECTPLAYLOBBY pLobby = 0;
-    port_CreateDirectPlayLobby(&pLobby);
-    IDirectPlayLobby2* pLobby2 = 0;
-    pLobby->QueryInterface(IID_IDirectPlayLobby2, reinterpret_cast<void**>(&pLobby2));
-    pLobby->Release();
-    static const wchar_t kNoHost[] = L"";
-    DPCOMPOUNDADDRESSELEMENT e[2];
-    e[0].guidDataType = DPAID_ServiceProvider;
-    e[0].dwDataSize = sizeof(GUID);
-    e[0].lpData = const_cast<GUID*>(&sp);
-    e[1].guidDataType = DPAID_INetW;
-    e[1].dwDataSize = sizeof(kNoHost);
-    e[1].lpData = const_cast<wchar_t*>(kNoHost);
-    DWORD size = 0;
-    pLobby2->CreateCompoundAddress(e, oneElement ? 1 : 2, NULL, &size);
-    std::vector<BYTE> address(size);
-    pLobby2->CreateCompoundAddress(e, oneElement ? 1 : 2, address.data(), &size);
-    pLobby2->Release();
-    HKEY hKey;
-    gRegistry.CreateNetworkRoot(&hKey);
-    gRegistry.Set_Binary(hKey, "UseProtocol", reinterpret_cast<const BYTE*>(&sp), sizeof(GUID));
-    gRegistry.Set_Binary(hKey, "UseConnection", address.data(), size);
-    RegCloseKey(hKey);
+    WriteConnection(conns[choice]);
     PortLobbyView::Show("GTA 2 - MULTIPLAYER", std::vector<PortLobbyView::Line>(), 0, "", sOffline ? "Setting up..." : "Connecting...");
-    fprintf(stderr, "lobby: connection %s\n", conns[choice].mName);
     return true;
 }
 
-int Run(NetUi* pUi)
+namespace
+{
+// The lobby's state between frames: a frame shows it and takes one key (LobbyFrame), whether the old text screen
+// loops over frames itself (Run) or the frontend gives it one a frame (Frontend*).
+enum LobbyScreen
+{
+    kMain,
+    kHosting,
+    kJoined,
+};
+
+struct Lobby
+{
+    NetUi* mpUi = NULL;
+    LobbyScreen mScreen = kMain;
+    int mCursor = -1;
+    std::string mStatus;
+    std::string mName;
+    wchar_t mNameW[260];
+    const char* mpAuto = NULL;
+    int mAutoPlayers = 2;
+    uint32_t mFrames = 0;
+    bool mOfflineHosted = false;
+    int mPendingJoin = -1; // joined on the next frame, once "Joining..." has been shown
+    std::vector<int> mActions;
+};
+Lobby sL;
+
+void LobbyBegin(NetUi* pUi)
 {
     sBackToSingle = false;
     sEv = Events();
+    sL = Lobby();
+    sL.mpUi = pUi;
     gNetPlay.Set15(reinterpret_cast<int>(OnSessions), pUi);
     gNetPlay.Set6(reinterpret_cast<void*>(OnPlayerAdded), pUi);
     gNetPlay.Set9(reinterpret_cast<int>(OnPlayerRemoved), reinterpret_cast<int>(pUi));
@@ -470,301 +509,423 @@ int Run(NetUi* pUi)
         pUi->mGameSettings.mGameSpeed = 2;
         gRegistry.Set_Network_Setting("game_speed", 2);
     }
-    std::string name = pUi->mPlayerName;
+    sL.mName = pUi->mPlayerName;
     if (const char* p = getenv("GTA2_NET_NAME"))
     {
-        name = p;
+        sL.mName = p;
     }
-    if (name.empty())
+    if (sL.mName.empty())
     {
-        name = PortLobbyView::DefaultName();
+        sL.mName = PortLobbyView::DefaultName();
     }
-    if (name.size() > 15)
+    if (sL.mName.size() > 15)
     {
-        name.resize(15);
+        sL.mName.resize(15);
     }
-    wchar_t nameW[260];
-    Widen(nameW, name, 260);
-
-    enum Screen
-    {
-        kMain,
-        kHosting,
-        kJoined,
-    };
-    Screen screen = kMain;
-    int cursor = -1;
-    std::string status = "Looking for games...";
+    Widen(sL.mNameW, sL.mName, 260);
+    sL.mStatus = "Looking for games...";
     // GTA2_NET_AUTO=host or join: no buttons (tests); host starts once GTA2_NET_PLAYERS have joined.
-    const char* pAuto = getenv("GTA2_NET_AUTO");
-    const int autoPlayers = getenv("GTA2_NET_PLAYERS") ? atoi(getenv("GTA2_NET_PLAYERS")) : 2;
-    uint32_t frames = 0;
+    sL.mpAuto = getenv("GTA2_NET_AUTO");
+    sL.mAutoPlayers = getenv("GTA2_NET_PLAYERS") ? atoi(getenv("GTA2_NET_PLAYERS")) : 2;
     PortBots::Clear();
     if (const char* p = getenv("GTA2_NET_BOT_SKILL"))
     {
         PortBots::SetSkill(atoi(p));
     }
-    bool offlineHosted = false;
+}
 
-    while (true)
+// One frame: the network read, the screen as it stands into *pOut, then the key acted on. 0 to go on, 1 to start
+// the game, -1 when the player left.
+int LobbyFrame(PortLobbyView::Key key, Screen* pOut)
+{
+    NetUi* pUi = sL.mpUi;
+    gNetPlay.NetworkTick();
+    sL.mFrames++;
+    if (sEv.mDisconnected)
     {
-        Tick();
-        frames++;
-        if (sEv.mDisconnected)
+        sEv.mDisconnected = false;
+        if (sL.mScreen != kMain)
         {
-            sEv.mDisconnected = false;
-            if (screen != kMain)
-            {
-                gNetPlay.Disconnect();
-                status = screen == kHosting ? "The connection was lost." : "Lost the host.";
-                screen = kMain;
-                cursor = -1;
-                gNetPlay.InitializeConnection();
-            }
+            gNetPlay.Disconnect();
+            sL.mStatus = sL.mScreen == kHosting ? "The connection was lost." : "Lost the host.";
+            sL.mScreen = kMain;
+            sL.mCursor = -1;
+            gNetPlay.InitializeConnection();
         }
-        if (screen == kJoined && sEv.mSettings)
+    }
+    if (sL.mScreen == kJoined && sEv.mSettings)
+    {
+        sEv.mSettings = false;
+        if (sEv.mpSettings)
         {
-            sEv.mSettings = false;
-            if (sEv.mpSettings)
-            {
-                pUi->ApplyHostGameSettings(sEv.mpSettings);
-            }
+            pUi->ApplyHostGameSettings(sEv.mpSettings);
         }
-        if (screen == kJoined && sEv.mStart)
+    }
+    if (sL.mScreen == kJoined && sEv.mStart)
+    {
+        fprintf(stderr, "lobby: the host started the game\n");
+        pUi->SetPlayNameAndSaveToRegistry(sL.mNameW, const_cast<char*>(sL.mName.c_str()));
+        return 1;
+    }
+    if (sL.mPendingJoin >= 0)
+    {
+        // As NetUi's Join.
+        const int idx = sL.mPendingJoin;
+        sL.mPendingJoin = -1;
+        Network_Buffer playerData = {NULL, 0};
+        Network_Buffer groupData = {NULL, 0};
+        pUi->SetPlayNameAndSaveToRegistry(sL.mNameW, const_cast<char*>(sL.mName.c_str()));
+        if (idx < (int)sEv.mSessions.size() && gNetPlay.JoinSession(idx, sL.mNameW, &playerData, &groupData))
         {
-            fprintf(stderr, "lobby: the host started the game\n");
-            pUi->SetPlayNameAndSaveToRegistry(nameW, const_cast<char*>(name.c_str()));
-            PortLobbyView::End();
-            return 1;
-        }
-
-        // The screen's lines, and what each does.
-        std::vector<PortLobbyView::Line> lines;
-        std::vector<int> actions; // per line: -1 none, 0..15 join that session, 100 host, 101 leave, 102 start, 200+ a setting
-        auto add = [&](const PortLobbyView::Line& l, int action) {
-            lines.push_back(l);
-            actions.push_back(action);
-        };
-        // Offline: straight to hosting, with bots for the other players.
-        if (sOffline && !offlineHosted)
-        {
-            offlineHosted = true;
-            NetworkGameSettings settings = pUi->mGameSettings;
-            Network_Buffer groupData = {&settings, sizeof(NetworkGameSettings)};
-            Network_Buffer playerData = {NULL, 0};
-            wchar_t sessionW[260];
-            Widen(sessionW, name + "'s Game", 260);
-            if (gNetPlay.HostSession(sessionW, nameW, &groupData, &playerData))
-            {
-                screen = kHosting;
-                cursor = -1;
-                const char* p = getenv("GTA2_NET_BOTS");
-                SetBotCount(p ? atoi(p) : 3);
-                if (const char* t = getenv("GTA2_NET_TIME")) // tests: the time limit in minutes
-                {
-                    pUi->SetSetting(7, atoi(t));
-                }
-                status = "Offline: you against the bots";
-            }
-            else
-            {
-                status = "Could not set up the game.";
-            }
-            continue;
-        }
-        const char* title = "GTA 2 - MULTIPLAYER";
-        const char* help = "X: OK   O: back";
-        const std::vector<std::string> players = Players();
-        if (screen == kMain)
-        {
-            add(Item("Name: " + name, false), -1);
-            add(Item("", false), -1);
-            add(Item("Host a game"), 100);
-            add(Item("", false), -1);
-            if (sEv.mSessions.empty())
-            {
-                add(Item("No games found yet", false, true), -1);
-            }
-            for (size_t i = 0; i < sEv.mSessions.size(); i++)
-            {
-                add(Item("Join " + sEv.mSessions[i]), (int)i);
-            }
-            add(Item("", false), -1);
-            add(Item("Leave"), 101);
+            pUi->ApplyHostGameSettings(static_cast<const char_type*>(groupData.mData));
+            sL.mScreen = kJoined;
+            sL.mCursor = -1;
+            sL.mStatus = "Joined " + sEv.mSessions[idx];
         }
         else
         {
-            title = sOffline ? "GTA 2 - OFFLINE" : screen == kHosting ? "GTA 2 - HOSTING" : "GTA 2 - JOINED";
-            add(Item(Num("Players ", (long)players.size()) + Num("/", pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount) + ":",
-                     false),
-                -1);
-            for (const std::string& p : players)
-            {
-                auto it = sEv.mPings.find(p);
-                add(Item("  " + p + (it != sEv.mPings.end() ? Num("  ", it->second) + " ms" : std::string()), false), -1);
-            }
-            add(Item("", false), -1);
-            for (int r = 0; r < kNumRows; r++)
-            {
-                if ((r == kRowBots || r == kRowSkill) && !(screen == kHosting && (sOffline || PortBots::Count())))
-                {
-                    continue; // bots are for the offline game
-                }
-                add(Item(SettingText(pUi, r), screen == kHosting), screen == kHosting ? 200 + r : -1);
-            }
-            add(Item("", false), -1);
-            if (screen == kHosting)
-            {
-                const bool ready = players.size() == pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount && players.size() > 1;
-                add(Item(ready         ? "START GAME"
-                         : sOffline    ? "Start game (add a bot, or pick a map for this many)"
-                                       : "Start game (when the map's players are in)",
-                         ready, !ready),
-                    ready ? 102 : -1);
-                help = sOffline ? "Left/Right: change   X: OK   O: back" : "Left/Right: change   X: OK   O: close the game";
-            }
-            else
-            {
-                add(Item("Waiting for the host to start...", false, true), -1);
-                help = "O: leave";
-            }
-            add(Item("Leave"), 101);
-            for (const std::string& c : sEv.mChat)
-            {
-                add(Item(c, false, true), -1);
-            }
+            sL.mStatus = "Could not join that game.";
         }
-        if (cursor < 0 || cursor >= (int)lines.size() || !lines[cursor].mSelectable)
+    }
+    // Offline: straight to hosting, with bots for the other players.
+    if (sOffline && !sL.mOfflineHosted)
+    {
+        sL.mOfflineHosted = true;
+        NetworkGameSettings settings = pUi->mGameSettings;
+        Network_Buffer groupData = {&settings, sizeof(NetworkGameSettings)};
+        Network_Buffer playerData = {NULL, 0};
+        wchar_t sessionW[260];
+        Widen(sessionW, sL.mName + "'s Game", 260);
+        if (gNetPlay.HostSession(sessionW, sL.mNameW, &groupData, &playerData))
         {
-            cursor = FirstSelectable(lines);
+            sL.mScreen = kHosting;
+            sL.mCursor = -1;
+            const char* p = getenv("GTA2_NET_BOTS");
+            SetBotCount(p ? atoi(p) : 3);
+            if (const char* t = getenv("GTA2_NET_TIME")) // tests: the time limit in minutes
+            {
+                pUi->SetSetting(7, atoi(t));
+            }
+            sL.mStatus = "Offline: you against the bots";
         }
-        PortLobbyView::Show(title, lines, cursor, help, status.c_str());
+        else
+        {
+            sL.mStatus = "Could not set up the game.";
+        }
+    }
 
-        // The host follows who joined with the map for that many.
-        if (screen == kHosting && players.size() > 1)
+    // The screen's lines, and what each does.
+    std::vector<PortLobbyView::Line>& lines = pOut->mLines;
+    lines.clear();
+    std::vector<int>& actions = sL.mActions; // per line: -1 none, 0..15 join that session, 100 host, 101 leave, 102 start, 200+ a setting
+    actions.clear();
+    auto add = [&](const PortLobbyView::Line& l, int action) {
+        lines.push_back(l);
+        actions.push_back(action);
+    };
+    pOut->mTitle = "MULTIPLAYER";
+    pOut->mHelp = "X: OK   O: back";
+    const std::vector<std::string> players = Players();
+    if (sL.mScreen == kMain)
+    {
+        add(Item("Name: " + sL.mName, false), -1);
+        add(Item("", false), -1);
+        add(Item("Host a game"), 100);
+        add(Item("", false), -1);
+        if (sEv.mSessions.empty())
+        {
+            add(Item("No games found yet", false, true), -1);
+        }
+        for (size_t i = 0; i < sEv.mSessions.size(); i++)
+        {
+            add(Item("Join " + sEv.mSessions[i]), (int)i);
+        }
+        add(Item("", false), -1);
+        add(Item("Leave"), 101);
+    }
+    else
+    {
+        pOut->mTitle = sOffline ? "OFFLINE" : sL.mScreen == kHosting ? "HOSTING" : "JOINED";
+        add(Item(Num("Players ", (long)players.size()) + Num("/", pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount) + ":",
+                 false),
+            -1);
+        for (const std::string& p : players)
+        {
+            auto it = sEv.mPings.find(p);
+            add(Item("  " + p + (it != sEv.mPings.end() ? Num("  ", it->second) + " ms" : std::string()), false), -1);
+        }
+        add(Item("", false), -1);
+        for (int r = 0; r < kNumRows; r++)
+        {
+            if ((r == kRowBots || r == kRowSkill) && !(sL.mScreen == kHosting && (sOffline || PortBots::Count())))
+            {
+                continue; // bots are for the offline game
+            }
+            add(Item(SettingText(pUi, r), sL.mScreen == kHosting), sL.mScreen == kHosting ? 200 + r : -1);
+        }
+        add(Item("", false), -1);
+        if (sL.mScreen == kHosting)
+        {
+            const bool ready = players.size() == pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount && players.size() > 1;
+            add(Item(ready      ? "START GAME"
+                     : sOffline ? "Start game (add a bot, or pick a map for this many)"
+                                : "Start game (when the map's players are in)",
+                     ready, !ready),
+                ready ? 102 : -1);
+            pOut->mHelp = sOffline ? "Left/Right: change   X: OK   O: back" : "Left/Right: change   X: OK   O: close the game";
+        }
+        else
+        {
+            add(Item("Waiting for the host to start...", false, true), -1);
+            pOut->mHelp = "O: leave";
+        }
+        add(Item("Leave"), 101);
+        for (const std::string& c : sEv.mChat)
+        {
+            add(Item(c, false, true), -1);
+        }
+    }
+    if (sL.mCursor < 0 || sL.mCursor >= (int)lines.size() || !lines[sL.mCursor].mSelectable)
+    {
+        sL.mCursor = FirstSelectable(lines);
+    }
+    pOut->mCursor = sL.mCursor;
+    pOut->mStatus = sL.mStatus;
+
+    // The host follows who joined with the map for that many.
+    if (sL.mScreen == kHosting && players.size() > 1)
+    {
+        MatchMapToPlayers(pUi, (u32)players.size());
+    }
+
+    int action = actions.empty() ? -1 : actions[sL.mCursor];
+    if (sL.mpAuto)
+    {
+        key = PortLobbyView::kNone;
+        if (!strcmp(sL.mpAuto, "host") && sL.mScreen == kMain && sL.mFrames > 30)
+        {
+            key = PortLobbyView::kOk, action = 100;
+        }
+        else if (!strcmp(sL.mpAuto, "join") && sL.mScreen == kMain && !sEv.mSessions.empty() && sL.mPendingJoin < 0)
+        {
+            key = PortLobbyView::kOk, action = 0;
+        }
+        else if (sL.mScreen == kHosting && (int)players.size() >= (sOffline ? 2 : sL.mAutoPlayers))
         {
             MatchMapToPlayers(pUi, (u32)players.size());
+            if (players.size() == pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount)
+            {
+                key = PortLobbyView::kOk, action = 102;
+            }
         }
-
-        PortLobbyView::Key key = PortLobbyView::Poll();
-        int action = actions[cursor];
-        if (pAuto)
-        {
-            key = PortLobbyView::kNone;
-            if (!strcmp(pAuto, "host") && screen == kMain && frames > 30)
+    }
+    switch (key)
+    {
+        case PortLobbyView::kUp:
+            sL.mCursor = Step(lines, sL.mCursor, -1);
+            break;
+        case PortLobbyView::kDown:
+            sL.mCursor = Step(lines, sL.mCursor, 1);
+            break;
+        case PortLobbyView::kLeft:
+        case PortLobbyView::kRight:
+            if (action >= 200)
             {
-                key = PortLobbyView::kOk, action = 100;
+                ChangeSetting(pUi, action - 200, key == PortLobbyView::kLeft ? -1 : 1);
             }
-            else if (!strcmp(pAuto, "join") && screen == kMain && !sEv.mSessions.empty())
+            break;
+        case PortLobbyView::kBack:
+            action = 101;
+            // fall through
+        case PortLobbyView::kOk:
+            if (action >= 0 && action < 16)
             {
-                key = PortLobbyView::kOk, action = 0;
+                sL.mStatus = "Joining " + sEv.mSessions[action] + "...";
+                sL.mPendingJoin = action;
             }
-            else if (screen == kHosting && (int)players.size() >= (sOffline ? 2 : autoPlayers))
+            else if (action == 100)
             {
-                MatchMapToPlayers(pUi, (u32)players.size());
-                if (players.size() == pUi->mMaps[pUi->mGameSettings.mMapIdx].mPlayerCount)
+                // As NetUi's Create.
+                NetworkGameSettings settings = pUi->mGameSettings;
+                Network_Buffer groupData = {&settings, sizeof(NetworkGameSettings)};
+                Network_Buffer playerData = {NULL, 0};
+                wchar_t sessionW[260];
+                Widen(sessionW, sL.mName + "'s Game", 260);
+                if (gNetPlay.HostSession(sessionW, sL.mNameW, &groupData, &playerData))
                 {
-                    key = PortLobbyView::kOk, action = 102;
+                    pUi->SetPlayNameAndSaveToRegistry(sL.mNameW, const_cast<char*>(sL.mName.c_str()));
+                    sL.mScreen = kHosting;
+                    sL.mCursor = -1;
+                    sL.mStatus = "Waiting for players...";
+                }
+                else
+                {
+                    sL.mStatus = "Could not host a game.";
                 }
             }
+            else if (action == 102)
+            {
+                // As NetUi's Start.
+                fprintf(stderr, "lobby: starting %s with %d players, speed %u\n", pUi->GetMapName(), (int)players.size(),
+                        (unsigned)pUi->mGameSettings.mGameSpeed);
+                gNetPlay.NetworkTick();
+                Sleep(100);
+                pUi->SetPlayNameAndSaveToRegistry(sL.mNameW, const_cast<char*>(sL.mName.c_str()));
+                gNetPlay.DisableJoining();
+                return 1;
+            }
+            else if (action == 101)
+            {
+                if (sL.mScreen == kMain || sOffline)
+                {
+                    if (sL.mScreen != kMain)
+                    {
+                        SetBotCount(0);
+                        gNetPlay.Disconnect();
+                    }
+                    PortBots::Clear();
+                    sBackToSingle = true;
+                    return -1;
+                }
+                gNetPlay.Disconnect();
+                sL.mScreen = kMain;
+                sL.mCursor = -1;
+                sL.mStatus = "Looking for games...";
+                // Find games again (Disconnect closed the session).
+                gNetPlay.InitializeConnection();
+            }
+            break;
+        default:
+            break;
+    }
+    return 0;
+}
+} // namespace
+
+int Run(NetUi* pUi)
+{
+    LobbyBegin(pUi);
+    Screen screen;
+    while (true)
+    {
+        PortLobbyView::Wait();
+        const int r = LobbyFrame(PortLobbyView::Poll(), &screen);
+        if (r != 0)
+        {
+            PortLobbyView::End();
+            return r > 0 ? 1 : 0;
+        }
+        PortLobbyView::Show(screen.mTitle.c_str(), screen.mLines, screen.mCursor, screen.mHelp.c_str(), screen.mStatus.c_str());
+    }
+}
+
+// ---- inside the frontend: its MULTIPLAYER, a page drawn in the game's own menu style ----
+
+namespace
+{
+enum FrontendPhase
+{
+    kPhaseConnection,
+    kPhaseConnecting, // shown "Connecting..." for a frame, then connected (the PSP's Wi-Fi can take seconds)
+    kPhaseLobby,
+};
+FrontendPhase sPhase;
+int sConnCursor;
+NetUi* spFrontendUi;
+} // namespace
+
+void FrontendOpen()
+{
+    sPhase = kPhaseConnection;
+    sConnCursor = 0;
+    spFrontendUi = NULL;
+    sBackToSingle = false;
+}
+
+int FrontendStep(int keyIn, Screen* pOut)
+{
+    const PortLobbyView::Key key = static_cast<PortLobbyView::Key>(keyIn);
+    const std::vector<PortLobbyView::Connection> conns = PortLobbyView::Connections();
+    if (sPhase == kPhaseConnection)
+    {
+        std::vector<PortLobbyView::Line>& lines = pOut->mLines;
+        lines.clear();
+        for (const PortLobbyView::Connection& c : conns)
+        {
+            lines.push_back(Item(c.mName));
+        }
+        lines.push_back(Item("", false));
+        lines.push_back(Item("Back"));
+        pOut->mTitle = "MULTIPLAYER";
+        pOut->mStatus = "How do you want to connect?";
+        pOut->mHelp = "X: OK   O: back";
+        int choice = -1;
+        if (const char* p = getenv("GTA2_NET_CONNECTION"))
+        {
+            choice = atoi(p);
         }
         switch (key)
         {
             case PortLobbyView::kUp:
-                cursor = Step(lines, cursor, -1);
+                sConnCursor = Step(lines, sConnCursor, -1);
                 break;
             case PortLobbyView::kDown:
-                cursor = Step(lines, cursor, 1);
+                sConnCursor = Step(lines, sConnCursor, 1);
                 break;
-            case PortLobbyView::kLeft:
-            case PortLobbyView::kRight:
-                if (action >= 200)
-                {
-                    ChangeSetting(pUi, action - 200, key == PortLobbyView::kLeft ? -1 : 1);
-                }
+            case PortLobbyView::kOk:
+                choice = sConnCursor < (int)conns.size() ? sConnCursor : (int)conns.size();
                 break;
             case PortLobbyView::kBack:
-                action = 101;
-                // fall through
-            case PortLobbyView::kOk:
-                if (action >= 0 && action < 16)
-                {
-                    // As NetUi's Join.
-                    Network_Buffer playerData = {NULL, 0};
-                    Network_Buffer groupData = {NULL, 0};
-                    pUi->SetPlayNameAndSaveToRegistry(nameW, const_cast<char*>(name.c_str()));
-                    status = "Joining " + sEv.mSessions[action] + "...";
-                    PortLobbyView::Show(title, lines, cursor, help, status.c_str());
-                    if (gNetPlay.JoinSession(action, nameW, &playerData, &groupData))
-                    {
-                        pUi->ApplyHostGameSettings(static_cast<const char_type*>(groupData.mData));
-                        screen = kJoined;
-                        cursor = -1;
-                        status = "Joined " + sEv.mSessions[action];
-                    }
-                    else
-                    {
-                        status = "Could not join that game.";
-                    }
-                }
-                else if (action == 100)
-                {
-                    // As NetUi's Create.
-                    NetworkGameSettings settings = pUi->mGameSettings;
-                    Network_Buffer groupData = {&settings, sizeof(NetworkGameSettings)};
-                    Network_Buffer playerData = {NULL, 0};
-                    wchar_t sessionW[260];
-                    Widen(sessionW, name + "'s Game", 260);
-                    if (gNetPlay.HostSession(sessionW, nameW, &groupData, &playerData))
-                    {
-                        pUi->SetPlayNameAndSaveToRegistry(nameW, const_cast<char*>(name.c_str()));
-                        screen = kHosting;
-                        cursor = -1;
-                        status = "Waiting for players...";
-                    }
-                    else
-                    {
-                        status = "Could not host a game.";
-                    }
-                }
-                else if (action == 102)
-                {
-                    // As NetUi's Start.
-                    fprintf(stderr, "lobby: starting %s with %d players, speed %u\n", pUi->GetMapName(), (int)players.size(),
-                            (unsigned)pUi->mGameSettings.mGameSpeed);
-                    gNetPlay.NetworkTick();
-                    Sleep(100);
-                    pUi->SetPlayNameAndSaveToRegistry(nameW, const_cast<char*>(name.c_str()));
-                    gNetPlay.DisableJoining();
-                    PortLobbyView::End();
-                    return 1;
-                }
-                else if (action == 101)
-                {
-                    if (screen == kMain || sOffline)
-                    {
-                        if (screen != kMain)
-                        {
-                            SetBotCount(0);
-                            gNetPlay.Disconnect();
-                        }
-                        PortBots::Clear();
-                        PortLobbyView::End();
-                        sBackToSingle = true;
-                        return 0;
-                    }
-                    gNetPlay.Disconnect();
-                    screen = kMain;
-                    cursor = -1;
-                    status = "Looking for games...";
-                    // Find games again (Disconnect closed the session).
-                    gNetPlay.InitializeConnection();
-                }
+                choice = (int)conns.size();
                 break;
             default:
                 break;
         }
+        pOut->mCursor = sConnCursor;
+        if (choice >= (int)conns.size())
+        {
+            return -1;
+        }
+        if (choice >= 0)
+        {
+            WriteConnection(conns[choice]);
+            sOffline = conns[choice].mOffline;
+            sPhase = kPhaseConnecting;
+            pOut->mLines.clear();
+            pOut->mStatus = sOffline ? "Setting up..." : "Connecting...";
+        }
+        return 0;
     }
+    if (sPhase == kPhaseConnecting)
+    {
+        pOut->mLines.clear();
+        pOut->mStatus = sOffline ? "Setting up..." : "Connecting...";
+        spFrontendUi = port_NetConnect();
+        if (!spFrontendUi)
+        {
+            sPhase = kPhaseConnection;
+            pOut->mStatus = "Could not connect.";
+            return 0;
+        }
+        LobbyBegin(spFrontendUi);
+        sPhase = kPhaseLobby;
+        return 0;
+    }
+    const int r = LobbyFrame(key, pOut);
+    if (r > 0)
+    {
+        port_NetFinish(spFrontendUi);
+    }
+    if (r != 0)
+    {
+        if (r < 0)
+        {
+            gNetPlay.Disconnect();
+        }
+        delete spFrontendUi;
+        spFrontendUi = NULL;
+    }
+    return r;
 }
 
 bool BackToSinglePlayer()

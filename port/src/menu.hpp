@@ -3,6 +3,7 @@
 #pragma once
 
 #include "types.hpp"
+#include "net_lobby.hpp"
 
 namespace PortMenu
 {
@@ -49,6 +50,9 @@ Result UpdateCapture();
 Result HandleMouse(f32 scale, f32 left, f32 top);
 
 const wchar_t* Title();
+
+// The MULTIPLAYER page's lines (port/src/net_lobby.cpp), in the same style: its status, a scrolled list and its help.
+void DrawLobby(const PortLobby::Screen& screen);
 
 // The 640x480 layout at that scale and screen position, on a black panel sized to the page if asked.
 // Needs the frontend's style.

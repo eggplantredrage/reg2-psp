@@ -382,15 +382,29 @@ bool Looking()
 }
 } // namespace PortTwinStick
 
+// The player on this machine, in a network game too (ControlledPed is the single player game's, for the twin stick's
+// own walk and aim, which only this machine would see).
+static Ped* LocalPed()
+{
+    Player* pPlayer = gGame_0x40 && !gFrontend ? gGame_0x40->mLocalPlayer : NULL;
+    return pPlayer && !pPlayer->mDisableAllControls && pPlayer->mCameraMode == 0 ? pPlayer->mPlayerPed : NULL;
+}
+
+// For the pad's buttons (R and L drive): every machine sees those as input bits.
 bool port_Driving()
 {
-    Ped* pPed = PortTwinStick::ControlledPed();
+    Ped* pPed = LocalPed();
     return pPed && pPed->get_car();
+}
+
+bool port_NetworkGame()
+{
+    return gGame_0x40 && gGame_0x40->mNumPlayers > 1;
 }
 
 bool port_EnteringCar()
 {
-    Ped* pPed = PortTwinStick::ControlledPed();
+    Ped* pPed = LocalPed();
     return pPed && !pPed->get_car() && pPed->IsPedGoingToEnterCar();
 }
 

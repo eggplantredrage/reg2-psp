@@ -109,6 +109,8 @@ bool port_DpadControls();
 bool port_TwinStickAims();
 // The local player with the controls on, in a vehicle, in either CONTROLS style.
 bool port_Driving();
+// More than one player (a network game, bots included).
+bool port_NetworkGame();
 // The same, in a fire truck, tank or gun jeep.
 bool port_DrivingRoofGun();
 // The local player on his way into a vehicle (walking to it or getting in).

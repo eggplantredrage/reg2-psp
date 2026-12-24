@@ -761,6 +761,12 @@ void port_UpdatePad()
     const float least = console ? 0.3f : 0.6f;
     const float span = console ? 0.75f : 0.4f;
     sCarSteer = car && steer < 1.0f ? SDL_min(1.0f, least + span * steer) : 1.0f;
+    // A network game: all the way, as the keys. The physics applies these to every player's car on each machine,
+    // and the other machines never see this pad's part-way.
+    if (port_NetworkGame())
+    {
+        sCarForward = sCarBackward = sCarSteer = 1.0f;
+    }
     for (int i = 0; i < kNumControls; i++)
     {
         // TWIN STICK on foot: the stick, d-pad and movement second keys move (port_TwinStickInput), RT attacks.

@@ -19,8 +19,7 @@ EXTERN_GLOBAL(SoundObject, snd1);
 bool port_TakeMouse(float* pX, float* pY, int* pLeft, int* pRight, int* pWheel);
 #endif
 
-bool port_StartNetworkGameFromFrontend(); // winmain.cpp
-void port_EndNetworkGame();
+void port_EndNetworkGame(); // winmain.cpp
 
 namespace PortOptionsMenu
 {
@@ -28,6 +27,8 @@ namespace
 {
 const u16 kMenuPage = 12;
 bool sShown;
+bool sLobby; // the page is MULTIPLAYER's, not the options
+PortLobby::Screen sLobbyScreen;
 
 s32 Wrap(s32 i, s32 n)
 {
@@ -188,11 +189,60 @@ bool Update(Frontend* pFrontend)
         pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mCurrentOptionIdx == 2)
     {
         pFrontend->mReturnPressed = false;
-        if (port_StartNetworkGameFromFrontend())
+        PortLobby::FrontendOpen();
+        sLobby = true;
+        pFrontend->ChangeMenuPage(kMenuPage);
+        snd1.mObjectType = PortMenu::kEntered;
+        return true;
+    }
+    // The MULTIPLAYER page: the options page's place and look, the lobby's lines.
+    if (pFrontend->mCurrentPageIdx == kMenuPage && sLobby)
+    {
+        pFrontend->mMenuScreen = RedBar_16;
+        int key = PortLobbyView::kNone;
+        key = pFrontend->mUpPressed ? PortLobbyView::kUp : key;
+        key = pFrontend->mDownPressed ? PortLobbyView::kDown : key;
+        key = pFrontend->mLeftPressed ? PortLobbyView::kLeft : key;
+        key = pFrontend->mRightPressed ? PortLobbyView::kRight : key;
+        key = pFrontend->mReturnPressed ? PortLobbyView::kOk : key;
+        key = pFrontend->mEscapePressed ? PortLobbyView::kBack : key;
+        pFrontend->mReturnPressed = pFrontend->mEscapePressed = false;
+        const int r = PortLobby::FrontendStep(key, &sLobbyScreen);
+        if (key == PortLobbyView::kUp || key == PortLobbyView::kDown)
         {
+            snd1.mObjectType = key == PortLobbyView::kUp ? PortMenu::kMovedUp : PortMenu::kMovedDown;
+        }
+        else if (key == PortLobbyView::kLeft || key == PortLobbyView::kRight)
+        {
+            snd1.mObjectType = key == PortLobbyView::kLeft ? PortMenu::kLowered : PortMenu::kRaised;
+        }
+        else if (key == PortLobbyView::kOk)
+        {
+            snd1.mObjectType = PortMenu::kEntered;
+        }
+        else if (key == PortLobbyView::kBack)
+        {
+            snd1.mObjectType = PortMenu::kWentBack;
+        }
+        wchar_t title[50];
+        size_t n = 0;
+        for (; n < sLobbyScreen.mTitle.size() && n < 49; n++)
+        {
+            title[n] = (unsigned char)toupper((unsigned char)sLobbyScreen.mTitle[n]);
+        }
+        title[n] = 0;
+        wcsncpy(pFrontend->mMenuPagesArray[kMenuPage].mElementsArray[0].mElementNameStr, title, 50);
+        if (r > 0)
+        {
+            sLobby = false;
             pFrontend->SetWinMainStateToBootMap();
         }
-        pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mCurrentOptionIdx = 2;
+        else if (r < 0)
+        {
+            sLobby = false;
+            pFrontend->ChangeMenuPage(MENUPAGE_START_MENU);
+            pFrontend->mMenuPagesArray[MENUPAGE_START_MENU].mCurrentOptionIdx = 2;
+        }
         return true;
     }
     // A network game's results: back to the start menu, alone again (the original quit to the GTA2 Manager).
@@ -241,6 +291,13 @@ void Draw(Frontend* pFrontend)
 {
     if (pFrontend->mCurrentPageIdx == kMenuPage)
     {
+#if defined(GTA2_PORT_SDL) && !defined(__3DS__)
+        if (sLobby)
+        {
+            PortMenu::DrawLobby(sLobbyScreen);
+            return;
+        }
+#endif
         PortMenu::Draw(1.0f, 0.0f, 0.0f, false);
     }
 }
